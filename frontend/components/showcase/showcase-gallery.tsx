@@ -37,17 +37,13 @@ type HiddenShowcaseItem = {
 async function resolveItem(item: ShowcaseItem): Promise<ShowcaseViewItem> {
   const supabase = getSupabaseClient();
   if (!supabase) throw new Error("Supabase is not configured");
-  const [thumbnailUrl, audioUrl] = await Promise.all([
-    signedShowcaseUrl(supabase, item.thumbnail_path),
-    signedShowcaseUrl(supabase, item.audio_path),
-  ]);
+  const thumbnailUrl = await signedShowcaseUrl(supabase, item.thumbnail_path);
   if (!thumbnailUrl) throw new Error("Showcase image is unavailable");
   return {
     ...item,
     comment_count: Number(item.comment_count ?? 0),
     imageUrl: thumbnailUrl,
     thumbnailUrl,
-    audioUrl,
     profilePhotoUrl: publicProfilePhotoUrl(
       supabase,
       item.profile_thumbnail_path,
@@ -337,7 +333,7 @@ export function ShowcaseGallery({ profileId = null }: { profileId?: string | nul
               <Link className={`${styles.cardImage} showcase-card-image`} href={`/showcase/${item.item_id}`}>
                 {/* Private bucket URLs are short-lived and already point at optimized WebP files. */}
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={item.thumbnailUrl} alt={item.title} />
+                <img src={item.thumbnailUrl} alt={item.title} loading="lazy" decoding="async" />
               </Link>
               <div className={`${styles.cardBody} showcase-card-body`}>
                 <div className={styles.author}>
@@ -353,8 +349,8 @@ export function ShowcaseGallery({ profileId = null }: { profileId?: string | nul
                 <div className={styles.buildTags}>
                   {[item.build_info.case, item.build_info.switches, item.build_info.keycaps].filter((value): value is string => Boolean(value)).map((value) => <span key={value}>{value}</span>)}
                 </div>
-                {item.audioUrl ? (
-                  <ShowcaseAudioPlayer src={item.audioUrl} durationHint={item.audio_duration_ms ? item.audio_duration_ms / 1000 : undefined} compact />
+                {item.audio_path ? (
+                  <ShowcaseAudioPlayer key={item.audio_path} audioPath={item.audio_path} durationHint={item.audio_duration_ms ? item.audio_duration_ms / 1000 : undefined} compact />
                 ) : (
                   <span className={styles.noAudio}>{t("타건음 없음", "No typing sound")}</span>
                 )}

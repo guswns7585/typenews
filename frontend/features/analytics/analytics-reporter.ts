@@ -7,10 +7,12 @@ import {
 } from "./practice-profile";
 import { typingAnalyticsTracker } from "./typing-analytics-tracker";
 
-const FLUSH_INTERVAL_MS = 60_000;
-const COMPLETION_STEP = 10;
+const FLUSH_INTERVAL_MS = 120_000;
+const COMPLETION_STEP = 20;
+const RETRY_DELAY_MS = 30_000;
 
 let lastFlushAt = 0;
+let retryAfter = 0;
 let lastFlushedRevision = 0;
 let lastFlushedCompletions = 0;
 let inFlight = false;
@@ -21,6 +23,7 @@ function resetReporterSession() {
   reporterGeneration += 1;
   typingAnalyticsTracker.resetSession();
   lastFlushAt = 0;
+  retryAfter = 0;
   lastFlushedRevision = 0;
   lastFlushedCompletions = 0;
 }
@@ -46,6 +49,7 @@ export async function flushTypingAnalytics(force = false) {
 
   const completions = snapshot.buckets.reduce((sum, bucket) => sum + bucket.completions, 0);
   const now = Date.now();
+  if (!force && now < retryAfter) return;
   if (
     !force &&
     completions - lastFlushedCompletions < COMPLETION_STEP &&
@@ -88,15 +92,18 @@ export async function flushTypingAnalytics(force = false) {
       }));
     }
     if (error) {
+      if (generation === reporterGeneration) retryAfter = Date.now() + RETRY_DELAY_MS;
       console.error("타이핑 분석 전송 실패", error);
       return;
     }
     if (generation === reporterGeneration) {
       lastFlushAt = now;
+      retryAfter = 0;
       lastFlushedRevision = snapshot.revision;
       lastFlushedCompletions = completions;
     }
   } catch {
+    if (generation === reporterGeneration) retryAfter = Date.now() + RETRY_DELAY_MS;
     // 분석 전송은 타이핑 UX와 점수 적립을 절대 막지 않는다.
   } finally {
     inFlight = false;

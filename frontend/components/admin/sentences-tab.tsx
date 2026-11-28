@@ -8,6 +8,7 @@ import {
   type SentenceMode,
   formatDateTime,
 } from "@/components/admin/labels";
+import { refreshSentenceBundles } from "@/features/content/refresh-sentence-bundles";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { messageOf } from "@/lib/supabase/errors";
 import type { Language } from "@/lib/types";
@@ -146,6 +147,7 @@ export function SentencesTab() {
       return;
     }
     setError(null);
+    void refreshSentenceBundles(supabase);
     setNotice(`#${row.id} 수정했습니다`);
     setRows((current) =>
       current.map((item) => (item.id === row.id ? { ...item, text: next } : item)),
@@ -169,6 +171,7 @@ export function SentencesTab() {
       return;
     }
     setError(null);
+    void refreshSentenceBundles(supabase);
     setRows((current) =>
       current.map((item) => (item.id === row.id ? { ...item, ...patch } : item)),
     );
@@ -189,6 +192,7 @@ export function SentencesTab() {
       return;
     }
     setError(null);
+    void refreshSentenceBundles(supabase);
     setNotice(`#${row.id} 삭제했습니다`);
     reload();
   }
@@ -212,6 +216,7 @@ export function SentencesTab() {
       return;
     }
     setError(null);
+    void refreshSentenceBundles(supabase);
     setNotice("추가했습니다");
     setDraftText("");
     setPage(0);

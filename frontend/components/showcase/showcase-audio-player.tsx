@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { signedShowcaseUrl } from "@/features/showcase/media";
+import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
 import styles from "./showcase.module.css";
 
@@ -10,19 +12,22 @@ function timeLabel(seconds: number) {
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
 }
 
-type Props = { src: string; label?: string; durationHint?: number; compact?: boolean };
+type Props = { label?: string; durationHint?: number; compact?: boolean } &
+  ({ src: string; audioPath?: never } | { src?: never; audioPath: string });
 
 function validDuration(value: number | undefined) {
   return Number.isFinite(value) && (value ?? 0) > 0 ? value! : 0;
 }
 
-export function ShowcaseAudioPlayer({ src, label, durationHint, compact = false }: Props) {
+export function ShowcaseAudioPlayer({ src, audioPath, label, durationHint, compact = false }: Props) {
   const { t } = useUiLanguage();
   const audio = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [duration, setDuration] = useState(0);
   const [current, setCurrent] = useState(0);
   const [ready, setReady] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const signedAt = useRef(0);
   const [error, setError] = useState("");
   const hintedDuration = validDuration(durationHint);
 
@@ -51,13 +56,26 @@ export function ShowcaseAudioPlayer({ src, label, durationHint, compact = false 
 
   async function toggle() {
     const element = audio.current;
-    if (!element) return;
+    if (!element || connecting) return;
     setError("");
     if (!element.paused) { element.pause(); return; }
     const length = duration || hintedDuration;
     if (length && element.currentTime >= length - 0.02) element.currentTime = 0;
-    try { await element.play(); }
-    catch { setPlaying(false); setError(t("재생할 수 없습니다", "Unable to play")); }
+    setConnecting(true);
+    try {
+      if (audioPath && (!element.getAttribute("src") || element.error || Date.now() - signedAt.current >= 55 * 60_000)) {
+        const supabase = getSupabaseClient();
+        const url = supabase ? await signedShowcaseUrl(supabase, audioPath) : null;
+        if (audio.current !== element) return;
+        if (!url) throw new Error("Typing sound unavailable");
+        element.src = url;
+        signedAt.current = Date.now();
+      }
+      await element.play();
+    } catch {
+      setPlaying(false);
+      setError(t("재생할 수 없습니다. 다시 눌러 주세요", "Unable to play. Press play again."));
+    } finally { setConnecting(false); }
   }
 
   return (
@@ -65,7 +83,7 @@ export function ShowcaseAudioPlayer({ src, label, durationHint, compact = false 
       <audio
         ref={audio}
         src={src}
-        preload="auto"
+        preload="none"
         onLoadStart={() => { setPlaying(false); setReady(false); setError(""); setCurrent(0); setDuration(hintedDuration); }}
         onLoadedMetadata={(event) => updateDuration(event.currentTarget)}
         onDurationChange={(event) => updateDuration(event.currentTarget)}
@@ -76,7 +94,7 @@ export function ShowcaseAudioPlayer({ src, label, durationHint, compact = false 
         onEnded={(event) => { event.currentTarget.currentTime = 0; setPlaying(false); setCurrent(0); }}
         onError={() => { setReady(false); setPlaying(false); setError(t("타건음을 불러오지 못했습니다", "Could not load typing sound")); }}
       />
-      <button type="button" className={styles.audioPlayButton} disabled={!ready || Boolean(error)} onClick={() => void toggle()} aria-label={playing ? t("일시정지", "Pause") : t("재생", "Play")}>
+      <button type="button" className={styles.audioPlayButton} disabled={connecting} onClick={() => void toggle()} aria-label={playing ? t("일시정지", "Pause") : t("재생", "Play")}>
         {playing ? "Ⅱ" : "▶"}
       </button>
       {label || error ? <span className={styles.audioLabel} title={error || undefined}>{error || label}</span> : null}
@@ -94,7 +112,7 @@ export function ShowcaseAudioPlayer({ src, label, durationHint, compact = false 
           setCurrent(next);
         }}
       />
-      <span className={styles.audioTime}>{timeLabel(current)} / {timeLabel(duration)}</span>
+      <span className={styles.audioTime}>{timeLabel(current)} / {timeLabel(duration || hintedDuration)}</span>
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { AnimatePresence, LayoutGroup, motion, useReducedMotion } from "motion/r
 import { ScoreValue } from "@/components/common/score-value";
 import { ProfileDecorationLine } from "@/components/profile/profile-decoration-line";
 import { loadProfileDecorations, type ProfileDecoration } from "@/features/profile/decorations";
+import type { PublicMonthlyRanking, RankingRow } from "@/features/profile/monthly-ranking";
 import {
   PROFILE_PHOTO_UPDATED_EVENT,
   publicProfilePhotoUrl,
@@ -13,16 +14,6 @@ import { seoulMonthId } from "@/lib/month";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import type { RankingEntry } from "@/lib/types";
 import { useUiLanguage } from "@/lib/ui-language";
-
-type RankingRow = {
-  profile_id: string;
-  display_name: string;
-  /** 이번 달 누적 타수. 0006부터 문장 수가 아니다. */
-  score: number;
-  photo_path?: string | null;
-  thumbnail_path?: string | null;
-  photo_updated_at?: string | null;
-};
 
 type MyRankingRow = RankingRow & {
   rank: number | null;
@@ -41,7 +32,7 @@ type MyRankingEntry = RankingEntry & {
  * 본인 행만 통과시켜 남의 점수 변화를 받을 수 없다. 그래서 폴링으로 대신한다.
  * 화면이 보이지 않을 때는 돌지 않는다.
  */
-const REFRESH_INTERVAL_MS = 30_000;
+const REFRESH_INTERVAL_MS = 3 * 60_000;
 
 
 export function MonthlyRanking() {
@@ -63,21 +54,35 @@ export function MonthlyRanking() {
     let active = true;
     let hasLoaded = false;
     let timer: number | null = null;
+    let loading = false;
+    let refreshAfterLoad = false;
+    let lastLoad = -Infinity;
+    let lastMonth: string | undefined;
+    let profileId: string | undefined;
 
-    async function loadRanking() {
+    async function loadRanking(force = false) {
+      if (!active || document.visibilityState !== "visible") return;
+      if (loading) {
+        refreshAfterLoad ||= force;
+        return;
+      }
+      const month = seoulMonthId();
+      if (!force && lastMonth === month && performance.now() - lastLoad < REFRESH_INTERVAL_MS) return;
+      loading = true;
+      lastLoad = performance.now();
+      lastMonth = month;
       try {
-        const { data, error } = await supabase.rpc("get_monthly_ranking", {
-          p_month_id: seoulMonthId(),
-        });
+        const response = await fetch("/api/ranking", { credentials: "omit" });
         if (!active) return;
 
-        if (error) {
+        if (!response.ok) {
           // 갱신에 실패했다고 이미 보고 있던 순위를 지우지는 않는다.
           if (!hasLoaded) setStatus("unavailable");
           return;
         }
 
-        const rows = (data ?? []) as RankingRow[];
+        const { month: rankingMonth, rows, decorations: publicDecorations } = await response.json() as PublicMonthlyRanking;
+        if (!active) return;
         setEntries(
           rows.map((entry) => ({
             profileId: entry.profile_id,
@@ -91,23 +96,21 @@ export function MonthlyRanking() {
         setStatus(rows.length ? "" : "empty");
         hasLoaded = true;
 
-        try {
-          setDecorations(await loadProfileDecorations(supabase, rows.map((row) => row.profile_id)));
-        } catch {
-          setDecorations(new Map());
-        }
+        setDecorations(new Map(publicDecorations.map((decoration) => [decoration.profile_id, decoration])));
 
         const { data: sessionData } = await supabase.auth.getSession();
         if (!active) return;
-        if (!sessionData.session) {
+        const rankingProfileId = sessionData.session?.user.id;
+        profileId = rankingProfileId;
+        if (!rankingProfileId) {
           setMyEntry(null);
           return;
         }
 
         const { data: myData, error: myError } = await supabase.rpc("get_my_monthly_rank", {
-          p_month_id: seoulMonthId(),
+          p_month_id: rankingMonth,
         });
-        if (!active) return;
+        if (!active || profileId !== rankingProfileId) return;
         if (myError) {
           setMyEntry(null);
           return;
@@ -126,13 +129,19 @@ export function MonthlyRanking() {
         if (row && !rows.some((entry) => entry.profile_id === row.profile_id)) {
           try {
             const mine = await loadProfileDecorations(supabase, [row.profile_id]);
-            if (active) setDecorations((current) => new Map([...current, ...mine]));
+            if (active && profileId === rankingProfileId) setDecorations((current) => new Map([...current, ...mine]));
           } catch {
             // A decoration failure must not hide the user's ranking.
           }
         }
       } catch {
         if (active && !hasLoaded) setStatus("error");
+      } finally {
+        loading = false;
+        if (refreshAfterLoad) {
+          refreshAfterLoad = false;
+          void loadRanking(true);
+        }
       }
     }
 
@@ -149,7 +158,7 @@ export function MonthlyRanking() {
 
     function onVisibilityChange() {
       if (document.visibilityState === "visible") {
-        // 돌아왔을 때 낡은 순위를 그대로 두지 않도록 즉시 한 번 받아온다.
+        // 최근 갱신이 없었을 때 바로 받아온다.
         void loadRanking();
         start();
       } else {
@@ -160,16 +169,32 @@ export function MonthlyRanking() {
     void loadRanking();
     if (document.visibilityState === "visible") start();
     document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener(PROFILE_PHOTO_UPDATED_EVENT, loadRanking);
-    const { data: authSubscription } = supabase.auth.onAuthStateChange(() => {
-      window.setTimeout(() => void loadRanking(), 0);
+    const refreshProfile = () => void loadRanking(true);
+    window.addEventListener(PROFILE_PHOTO_UPDATED_EVENT, refreshProfile);
+    const { data: authSubscription } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_IN" || event === "SIGNED_OUT") {
+        // SIGNED_IN is emitted on tab focus as well, so only refresh for an actual identity change.
+        window.setTimeout(syncIdentity, 0);
+      }
     });
+
+    async function syncIdentity() {
+      if (!active) return;
+      const { data } = await supabase.auth.getSession();
+      if (!active) return;
+      const next = data.session?.user.id;
+      if (next === profileId) return;
+      profileId = next;
+      lastLoad = -Infinity;
+      setMyEntry(null);
+      refreshProfile();
+    }
 
     return () => {
       active = false;
       stop();
       document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener(PROFILE_PHOTO_UPDATED_EVENT, loadRanking);
+      window.removeEventListener(PROFILE_PHOTO_UPDATED_EVENT, refreshProfile);
       authSubscription.subscription.unsubscribe();
     };
   }, []);

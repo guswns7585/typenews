@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { formatDateTime, languageLabel, modeLabel } from "@/components/admin/labels";
+import { refreshSentenceBundles } from "@/features/content/refresh-sentence-bundles";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { messageOf } from "@/lib/supabase/errors";
 
@@ -98,6 +99,7 @@ export function SentenceRequestsTab() {
       return;
     }
     setError(null);
+    if (accept) void refreshSentenceBundles(supabase);
     setNotice(accept ? "승인했습니다. 문장에 추가되었습니다" : "거절했습니다");
     setLoading(true);
     setReloadToken((value) => value + 1);

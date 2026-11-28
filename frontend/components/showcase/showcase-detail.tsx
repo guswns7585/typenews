@@ -24,7 +24,7 @@ export function ShowcaseDetail({ itemId }: { itemId: string }) {
   const { isEnglish, t } = useUiLanguage();
   const { signedIn, authReady } = useAuthProfile();
   const { isAdmin } = useAdminStatus();
-  const [item, setItem] = useState<ShowcaseViewItem | null>(null);
+  const [item, setItem] = useState<Omit<ShowcaseViewItem, "thumbnailUrl"> | null>(null);
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(true);
   const [reportOpen, setReportOpen] = useState(false);
@@ -42,12 +42,8 @@ export function ShowcaseDetail({ itemId }: { itemId: string }) {
         if (result.error) throw result.error;
         const row = ((result.data ?? []) as ShowcaseItem[])[0];
         if (!row) throw new Error(t("아카이브 항목을 찾을 수 없습니다", "Archive item not found"));
-        const [imageUrl, thumbnailUrl, audioUrl] = await Promise.all([
-          signedShowcaseUrl(supabase, row.image_path),
-          signedShowcaseUrl(supabase, row.thumbnail_path),
-          signedShowcaseUrl(supabase, row.audio_path),
-        ]);
-        if (!imageUrl || !thumbnailUrl) throw new Error(t("사진을 불러오지 못했습니다", "Could not load the photo"));
+        const imageUrl = await signedShowcaseUrl(supabase, row.image_path);
+        if (!imageUrl) throw new Error(t("사진을 불러오지 못했습니다", "Could not load the photo"));
         if (!active) return;
         try {
           const loaded = await loadProfileDecorations(supabase, [row.profile_id]);
@@ -56,8 +52,6 @@ export function ShowcaseDetail({ itemId }: { itemId: string }) {
         setItem({
           ...row,
           imageUrl,
-          thumbnailUrl,
-          audioUrl,
           profilePhotoUrl: publicProfilePhotoUrl(supabase, row.profile_thumbnail_path, row.profile_photo_updated_at),
         });
       } catch (error) {
@@ -155,7 +149,7 @@ export function ShowcaseDetail({ itemId }: { itemId: string }) {
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={item.imageUrl} alt={item.title} />
           <a className={styles.consoleImageLink} href={item.imageUrl} target="_blank" rel="noreferrer">{t("사진 열기", "Open image")}</a>
-          {item.audioUrl ? <ShowcaseAudioPlayer src={item.audioUrl} label={t("타건음", "Typing sound")} durationHint={item.audio_duration_ms ? item.audio_duration_ms / 1000 : undefined} /> : <span className={styles.noAudio}>{t("타건음 없음", "No typing sound")}</span>}
+          {item.audio_path ? <ShowcaseAudioPlayer key={item.audio_path} audioPath={item.audio_path} label={t("타건음", "Typing sound")} durationHint={item.audio_duration_ms ? item.audio_duration_ms / 1000 : undefined} /> : <span className={styles.noAudio}>{t("타건음 없음", "No typing sound")}</span>}
         </div>
         <div className={`${styles.detailCopy} showcase-detail-copy`}>
           <div className={styles.detailAuthor}>

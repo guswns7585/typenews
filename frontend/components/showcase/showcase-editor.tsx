@@ -219,7 +219,7 @@ export function ShowcaseEditor({ item, restoredDraft, onClose, onSaved }: Props)
           <div className={styles.uploadGroup}>
             <label className={styles.audioFileButton}><span><strong>{audio ? audio.name : t("타건음 파일 업로드", "Upload typing sound")}</strong><small>{t("WebM·OGG·MP3·M4A, 45초·1MB 이하", "WebM, OGG, MP3 or M4A, up to 45 sec / 1MB")}</small></span><em>{t("파일 선택", "Choose file")}</em><input type="file" accept="audio/webm,audio/ogg,audio/mpeg,audio/mp4,.m4a" onChange={(event) => void selectAudioFile(event.target.files?.[0] ?? null)} /></label>
             <button type="button" className={styles.recordSoundButton} disabled={busy} onClick={() => void recordTypingSound()}><Mic size={17} aria-hidden="true" /><span><strong>{audio ? t("타건음 다시 녹음", "Record typing sound again") : t("타건음 녹음", "Record typing sound")}</strong><small>{t("녹화 후 최대 45초 선택", "Choose up to 45 seconds after recording")}</small></span></button>
-            {audioPreview ? <ShowcaseAudioPlayer src={audioPreview} label={t("선택한 타건음", "Selected typing sound")} durationHint={audioDurationMs ? audioDurationMs / 1000 : undefined} compact /> : null}
+            {audioPreview ? <ShowcaseAudioPlayer key={audioPreview} src={audioPreview} label={t("선택한 타건음", "Selected typing sound")} durationHint={audioDurationMs ? audioDurationMs / 1000 : undefined} compact /> : null}
             {sourceItem?.audio_path && !audio ? <button type="button" className={styles.removeMediaButton} data-active={removeAudio} onClick={() => setRemoveAudio((current) => !current)}>{removeAudio ? t("삭제 취소", "Keep existing sound") : t("기존 타건음 삭제", "Remove existing sound")}</button> : null}
           </div>
           <section className={styles.buildSection}>

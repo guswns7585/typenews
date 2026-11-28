@@ -96,7 +96,6 @@ export type ShowcaseItem = {
 export type ShowcaseViewItem = ShowcaseItem & {
   imageUrl: string;
   thumbnailUrl: string;
-  audioUrl: string | null;
   profilePhotoUrl: string | null;
 };
 

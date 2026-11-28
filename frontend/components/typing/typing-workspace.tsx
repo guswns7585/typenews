@@ -16,7 +16,7 @@ import longformStyles from "@/components/longform/longform.module.css";
 import { completeLongformSegment, getActiveLongform, getLongformText, isLongformId, loadLongformLibrary, loadLongformProgress, LONGFORM_UPDATED_EVENT, pickRandomNextLongform, restartLongform, summarizeLongformProgress } from "@/features/longform/longform-library";
 import { TypingLayoutStage } from "@/components/typing/typing-layout-stage";
 import { imageForSentence } from "@/features/content/sentence-images";
-import { loadWordPool, pickSentence, prefetchBundles } from "@/features/content/sentence-picker";
+import { loadWordPool, pickSentence } from "@/features/content/sentence-picker";
 import { DIAL_SIDE, createWordQueue, dialSlots, refillIfNeeded } from "@/features/content/word-stream";
 import { behaviorTracker } from "@/features/integrity/behavior-tracker";
 import { shouldBlockAssistedInput } from "@/features/integrity/assisted-input";
@@ -638,13 +638,6 @@ export function TypingWorkspace() {
     }, 0);
     return () => window.clearTimeout(timer);
   }, [isScripture, scriptureId, scriptureLines, scriptureLine, setSentence, setScriptureLine, practiceRevision]);
-
-  /* 다른 모드의 문장 묶음을 한가할 때 하나씩 미리 받아둔다. 모드를 바꿀 때의
-     대기를 없앤다. 지금 쓰는 모드는 제외해서 첫 문장 로드와 경쟁하지 않게 한다.
-     setState를 하지 않으므로 effect 안에서 불러도 문제없다. */
-  useEffect(() => {
-    prefetchBundles(language, settings.ignoreStreaming, mode);
-  }, [language, settings.ignoreStreaming, mode]);
 
   // 단어 모드로 들어오거나 언어가 바뀌면 큐를 새로 만든다.
   useEffect(() => {
