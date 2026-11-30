@@ -275,22 +275,34 @@ export function applyPreferences(raw: unknown) {
   }
 }
 
-export async function loadRemotePreferences() {
+export async function loadRemotePreferences(userId: string, signal: AbortSignal) {
   const supabase = getSupabaseClient();
-  if (!supabase) return null;
+  if (!supabase) throw new Error("Supabase is unavailable");
 
-  const { data, error } = await supabase.from("profiles").select("preferences").maybeSingle();
-  if (error) {
-    console.error("환경설정 불러오기 실패", error);
-    return null;
-  }
-  return data?.preferences ?? null;
+  const { data, error } = await supabase
+    .from("profiles")
+    .select("preferences")
+    .eq("supabase_user_id", userId)
+    .abortSignal(signal)
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) throw new Error("Profile is unavailable");
+  return data.preferences ?? null;
 }
 
-export async function saveRemotePreferences(preferences: RemotePreferences) {
+export async function saveRemotePreferences(
+  userId: string,
+  preferences: RemotePreferences,
+  signal: AbortSignal,
+) {
   const supabase = getSupabaseClient();
   if (!supabase) return;
 
-  const { error } = await supabase.rpc("save_my_preferences", { p_preferences: preferences });
-  if (error) console.error("환경설정 저장 실패", error);
+  const { data } = await supabase.auth.getSession();
+  if (signal.aborted || data.session?.user.id !== userId) return;
+
+  const { error } = await supabase
+    .rpc("save_my_preferences", { p_preferences: preferences })
+    .abortSignal(signal);
+  if (error && !signal.aborted) console.error("환경설정 저장 실패", error);
 }

@@ -3,6 +3,7 @@
 import { PartyPopper, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useAuthProfile } from "@/components/auth/auth-profile-provider";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { messageOf } from "@/lib/supabase/errors";
 import { useUiLanguage } from "@/lib/ui-language";
@@ -92,6 +93,11 @@ function monthLabel(monthId: string, locale: UiLocale) {
  * 여기서는 사이트로 입력하는 경로만 다룬다.
  */
 export function PrizeClaim() {
+  const { userId } = useAuthProfile();
+  return userId ? <SignedInPrizeClaim key={userId} /> : null;
+}
+
+function SignedInPrizeClaim() {
   const { isEnglish, locale, t } = useUiLanguage();
   const [prize, setPrize] = useState<PendingPrize | null>(null);
   const [open, setOpen] = useState(false);
@@ -107,12 +113,15 @@ export function PrizeClaim() {
     if (!supabase) return undefined;
     let active = true;
 
-    async function load(signedIn: boolean) {
-      if (!signedIn) {
-        if (active) setPrize(null);
-        return;
-      }
+    let loading = false;
+    let lastLoad = -Infinity;
+
+    async function load() {
+      if (!active || loading) return;
+      loading = true;
+      lastLoad = performance.now();
       const { data, error: rpcError } = await supabase!.rpc("get_my_pending_prize");
+      loading = false;
       if (!active) return;
       if (rpcError) {
         // 0019 적용 전이면 함수가 없다. 화면을 막을 이유는 없으니 조용히 넘어간다.
@@ -126,16 +135,15 @@ export function PrizeClaim() {
       setHidden(row ? readDismissed().includes(row.winner_id) : false);
     }
 
-    void supabase.auth.getSession().then(({ data }) => {
-      if (active) void load(Boolean(data.session));
-    });
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      void load(Boolean(session));
-    });
+    function onVisibilityChange() {
+      if (document.visibilityState === "visible" && performance.now() - lastLoad >= 5 * 60_000) void load();
+    }
 
+    void load();
+    document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
-      sub.subscription.unsubscribe();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     };
   }, [reloadToken]);
 

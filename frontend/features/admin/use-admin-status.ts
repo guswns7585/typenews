@@ -1,24 +1,30 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuthProfile } from "@/components/auth/auth-profile-provider";
 import { getSupabaseClient } from "@/lib/supabase/client";
 
+const pendingChecks = new Map<string, Promise<boolean>>();
+
 export function useAdminStatus() {
-  const [isAdmin, setIsAdmin] = useState(false);
+  const { userId } = useAuthProfile();
+  const [status, setStatus] = useState<{ userId: string; isAdmin: boolean } | null>(null);
 
   useEffect(() => {
     const supabase = getSupabaseClient();
-    if (!supabase) return;
+    if (!supabase || !userId) return;
     let active = true;
-    async function check(signedIn: boolean) {
-      if (!signedIn) { if (active) setIsAdmin(false); return; }
-      const { data, error } = await supabase!.rpc("is_admin");
-      if (active) setIsAdmin(!error && data === true);
+    let check = pendingChecks.get(userId);
+    if (!check) {
+      check = Promise.resolve(supabase.rpc("is_admin")).then(
+        ({ data, error }) => !error && data === true,
+        () => false,
+      ).finally(() => pendingChecks.delete(userId));
+      pendingChecks.set(userId, check);
     }
-    void supabase.auth.getSession().then(({ data }) => void check(Boolean(data.session)));
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => void check(Boolean(session)));
-    return () => { active = false; sub.subscription.unsubscribe(); };
-  }, []);
+    void check.then((isAdmin) => { if (active) setStatus({ userId, isAdmin }); });
+    return () => { active = false; };
+  }, [userId]);
 
-  return { isAdmin };
+  return { isAdmin: status?.userId === userId && status.isAdmin };
 }

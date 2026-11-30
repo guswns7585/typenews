@@ -19,7 +19,6 @@ import {
 } from "@/components/layout/spreadsheet-chrome";
 import { VscodeChrome, VscodeWorkbench } from "@/components/layout/vscode-chrome";
 import { TerminalChrome, TerminalWorkbench } from "@/components/layout/terminal-chrome";
-import { PreferencesSync } from "@/components/settings/preferences-sync";
 import { SettingsMenu } from "@/components/settings/settings-menu";
 import { AnalyticsMenu } from "@/components/settings/analytics-menu";
 import { TopBar } from "@/components/layout/top-bar";
@@ -130,7 +129,6 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
         <span className="mesh-blob mesh-blob-5" />
       </div>
       <div className="app-canvas">
-      <PreferencesSync />
       {isSpreadsheet ? <SpreadsheetChrome showSettings /> : null}
       {isVscode ? <VscodeChrome showSettings /> : null}
       {isTerminal ? <TerminalChrome showSettings /> : null}

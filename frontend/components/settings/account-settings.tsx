@@ -27,9 +27,13 @@ function formatRemaining(ms: number) {
 }
 
 export function AccountSettings() {
+  const { userId } = useAuthProfile();
+  return <AccountSettingsForIdentity key={userId ?? "signed-out"} />;
+}
+
+function AccountSettingsForIdentity() {
   const { locale, t } = useUiLanguage();
-  const { profileId } = useAuthProfile();
-  const [signedIn, setSignedIn] = useState(false);
+  const { profileId, userId, signedIn } = useAuthProfile();
   const [nickname, setNickname] = useState("");
   const [nicknameStatus, setNicknameStatus] = useState<Status>({ kind: "idle" });
   /** 지금 저장된 이름. 같은 이름은 변경이 아니므로 잠금과 무관하게 보낼 수 있다. */
@@ -47,13 +51,14 @@ export function AccountSettings() {
 
   useEffect(() => {
     const supabase = getSupabaseClient();
-    if (!supabase) return undefined;
+    if (!supabase || !userId) return undefined;
     let active = true;
 
     async function loadProfile() {
       const { data, error } = await supabase!
         .from("profiles")
         .select("display_name, nickname_set, display_name_changed_at")
+        .eq("supabase_user_id", userId!)
         .maybeSingle();
       if (error) {
         console.error("프로필을 읽지 못했습니다", error);
@@ -75,22 +80,9 @@ export function AccountSettings() {
       );
     }
 
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSignedIn(Boolean(data.session));
-      if (data.session) void loadProfile();
-    });
-
-    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
-      setSignedIn(Boolean(session));
-      if (session) void loadProfile();
-    });
-
-    return () => {
-      active = false;
-      subscription.subscription.unsubscribe();
-    };
-  }, []);
+    void loadProfile();
+    return () => { active = false; };
+  }, [userId]);
 
   /* 잠겨 있는 동안에만 시계를 돌린다. 분 단위로 보여주므로 30초면 충분하다.
      effect 본문에서 곧바로 setState를 부르면 렌더가 연쇄되므로 한 틱 미룬다. */

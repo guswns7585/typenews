@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Analytics } from "@vercel/analytics/next";
+import { AuthProfileProvider } from "@/components/auth/auth-profile-provider";
 import { HangulDayFavicon } from "@/components/brand/hangul-day-favicon";
 import { DeploymentUpdateNotice } from "@/components/layout/deployment-update-notice";
+import { PreferencesSync } from "@/components/settings/preferences-sync";
 import "pretendard-jp/dist/web/variable/pretendardvariable-jp-dynamic-subset.css";
 import "@fontsource/gowun-batang/400.css";
 import "@fontsource/gowun-batang/700.css";
@@ -47,7 +49,10 @@ export default function RootLayout({
     <html lang="ko">
       <body>
         <HangulDayFavicon />
-        {children}
+        <AuthProfileProvider>
+          <PreferencesSync />
+          {children}
+        </AuthProfileProvider>
         <DeploymentUpdateNotice />
         <Analytics />
       </body>

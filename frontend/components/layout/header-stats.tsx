@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useAuthProfile } from "@/components/auth/auth-profile-provider";
 import { ScoreValue } from "@/components/common/score-value";
 import { seoulMonthId } from "@/lib/month";
 import { getSupabaseClient } from "@/lib/supabase/client";
@@ -45,19 +46,16 @@ export function HeaderStats() {
   const localMaxCpm = useUiStore((s) => s.maxCpm);
   const localMonthlyScore = useUiStore((s) => s.monthlyScore);
   const localScoreMonthId = useUiStore((s) => s.scoreMonthId);
-  const [summary, setSummary] = useState<TypingSummary | null>(null);
-  /* 로그인 여부. 로그아웃 상태에서는 숫자를 아예 보여주지 않는다.
-     기록은 계정에 쌓이는 것이라 로그인하지 않으면 아무 의미가 없는데,
-     예전에는 이 브라우저에 남은 값(sessionCount, localStorage의 최고 CPM·이번 달
-     점수)이 그대로 보였다. 사용자는 그것이 자기 기록으로 쌓이는 줄 안다. */
-  const [signedIn, setSignedIn] = useState(false);
+  const { userId, signedIn } = useAuthProfile();
+  const [loadedSummary, setLoadedSummary] = useState<{ userId: string; row: TypingSummary | null } | null>(null);
+  const summary = loadedSummary && loadedSummary.userId === userId ? loadedSummary.row : null;
 
   // 10문장마다 한 번만 값이 바뀌므로 effect도 그때만 돈다.
   const syncBucket = Math.floor(sessionCount / SYNC_EVERY);
 
   useEffect(() => {
     const supabaseClient = getSupabaseClient();
-    if (!supabaseClient) return undefined;
+    if (!supabaseClient || !userId) return undefined;
     let active = true;
 
     async function loadSummary() {
@@ -70,27 +68,12 @@ export function HeaderStats() {
         return;
       }
       const row = Array.isArray(data) ? data[0] : null;
-      setSummary(row ?? null);
+      setLoadedSummary({ userId: userId!, row: row ?? null });
     }
 
-    void supabaseClient.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      setSignedIn(Boolean(data.session));
-      if (data.session) void loadSummary();
-      else setSummary(null);
-    });
-
-    const { data: subscription } = supabaseClient.auth.onAuthStateChange((_event, session) => {
-      setSignedIn(Boolean(session));
-      if (session) void loadSummary();
-      else setSummary(null);
-    });
-
-    return () => {
-      active = false;
-      subscription.subscription.unsubscribe();
-    };
-  }, [syncBucket]);
+    void loadSummary();
+    return () => { active = false; };
+  }, [userId, syncBucket]);
 
   const totalTypingCount = summary?.total_typing_count ?? 0;
   const maxCpm = Math.max(summary?.max_cpm ?? 0, localMaxCpm);

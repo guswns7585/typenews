@@ -2,8 +2,7 @@
 
 import { ShieldCheck } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase/client";
+import { useAdminStatus } from "@/features/admin/use-admin-status";
 import { useUiLanguage } from "@/lib/ui-language";
 
 /**
@@ -14,42 +13,7 @@ import { useUiLanguage } from "@/lib/ui-language";
  */
 export function AdminNavLink() {
   const { t } = useUiLanguage();
-  const [isAdmin, setIsAdmin] = useState(false);
-
-  useEffect(() => {
-    const supabase = getSupabaseClient();
-    if (!supabase) return undefined;
-    let active = true;
-
-    async function check(signedIn: boolean) {
-      if (!signedIn) {
-        if (active) setIsAdmin(false);
-        return;
-      }
-      const { data, error } = await supabase!.rpc("is_admin");
-      if (!active) return;
-      if (error) {
-        console.error("관리자 확인 실패", error);
-        setIsAdmin(false);
-        return;
-      }
-      setIsAdmin(data === true);
-    }
-
-    void supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      void check(Boolean(data.session));
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      void check(Boolean(session));
-    });
-
-    return () => {
-      active = false;
-      sub.subscription.unsubscribe();
-    };
-  }, []);
+  const { isAdmin } = useAdminStatus();
 
   if (!isAdmin) return null;
 

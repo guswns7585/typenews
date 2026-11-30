@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { PROFILE_UPDATED_EVENT } from "@/components/auth/auth-button";
+import { useState } from "react";
+import { PROFILE_UPDATED_EVENT, useAuthProfile } from "./auth-profile-provider";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
 
@@ -25,55 +25,22 @@ function messageOf(error: unknown, fallback: string) {
  * 목적도 있다.
  */
 export function NicknameSetupModal() {
+  const { userId, nickname, nicknameSet } = useAuthProfile();
+  if (!userId || nicknameSet !== false) return null;
+  return <NicknameSetupForm key={userId} initialName={nickname ?? ""} />;
+}
+
+function NicknameSetupForm({ initialName }: { initialName: string }) {
   const { t } = useUiLanguage();
-  const [open, setOpen] = useState(false);
-  const [nickname, setNickname] = useState("");
+  const [open, setOpen] = useState(true);
+  const [nickname, setNickname] = useState(() => initialName.slice(0, 12));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    const supabase = getSupabaseClient();
-    if (!supabase) return undefined;
-    let active = true;
-
-    async function check(signedIn: boolean) {
-      if (!signedIn) {
-        if (active) setOpen(false);
-        return;
-      }
-      const { data, error: loadError } = await supabase!
-        .from("profiles")
-        .select("display_name, nickname_set")
-        .maybeSingle();
-      if (!active) return;
-      if (loadError) {
-        console.error("닉네임 설정 여부 확인 실패", loadError);
-        return;
-      }
-      if (data && !data.nickname_set) {
-        // 구글 이름을 초깃값으로 채워두면 그대로 쓸 사람은 저장만 누르면 된다.
-        setNickname((data.display_name ?? "").slice(0, 12));
-        setOpen(true);
-      }
-    }
-
-    void supabase.auth.getSession().then(({ data }) => {
-      if (active) void check(Boolean(data.session));
-    });
-
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
-      void check(Boolean(session));
-    });
-
-    return () => {
-      active = false;
-      sub.subscription.unsubscribe();
-    };
-  }, []);
 
   if (!open) return null;
 
   async function save() {
+    if (busy) return;
     const supabase = getSupabaseClient();
     if (!supabase) return;
     setBusy(true);
