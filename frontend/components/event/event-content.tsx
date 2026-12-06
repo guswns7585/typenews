@@ -2,6 +2,7 @@
 
 import { type CSSProperties, useEffect, useState } from "react";
 import { MonthlyRanking } from "@/components/ranking/monthly-ranking";
+import { seoulMonthId } from "@/lib/month";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
 
@@ -42,6 +43,23 @@ const fallbackPrizes: Prize[] = [
   },
 ];
 
+function resolveMonthlyPrizes(prizes: Prize[], monthId: string) {
+  return prizes.map((prize) => {
+    if (monthId >= "202612" && prize.name === "포피즈") {
+      return { ...prize, name: "맥스매드 스컬", fullName: undefined, image: "/maxmade-skull.png" };
+    }
+    if (monthId >= "202612" && prize.name === "ATK R1 SE+ 블랙 마우스") {
+      return {
+        ...prize,
+        name: "80Retros OGAME VOL.2 아티산 키캡 (4개입)",
+        fullName: "80Retros OGAME VOL.2 세계 최초 PEI 게임 버튼 아티산 기계식 키보드 포인트 키캡 (4개입)",
+        image: "/80retros-ogame-vol2.webp",
+      };
+    }
+    return prize;
+  });
+}
+
 function usePrizes() {
   const [prizes, setPrizes] = useState<Prize[]>(fallbackPrizes);
 
@@ -52,14 +70,15 @@ function usePrizes() {
       const supabase = getSupabaseClient();
       if (!supabase) return;
 
-      /* enabled 행만 정책이 통과시킨다(event_prizes_read).
-         정렬은 관리자가 정한 sort_order를 따른다. */
-      const { data, error } = await supabase
-        .from("event_prizes")
-        .select("name, full_name, image_url, link_url")
-        .eq("enabled", true)
-        .order("sort_order", { ascending: true })
-        .order("id", { ascending: true });
+      let { data, error } = await supabase.rpc("get_current_event_prizes");
+      if (error?.code === "PGRST202") {
+        ({ data, error } = await supabase
+          .from("event_prizes")
+          .select("name, full_name, image_url, link_url")
+          .eq("enabled", true)
+          .order("sort_order", { ascending: true })
+          .order("id", { ascending: true }));
+      }
       if (!active) return;
 
       if (error) {
@@ -86,7 +105,7 @@ function usePrizes() {
     };
   }, []);
 
-  return prizes;
+  return resolveMonthlyPrizes(prizes, seoulMonthId());
 }
 
 function PrizeCard({ prize, index }: { prize: Prize; index: number }) {
