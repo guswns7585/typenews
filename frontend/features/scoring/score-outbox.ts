@@ -18,10 +18,11 @@
  */
 
 import type { TypingMode } from "@/lib/types";
+import { millisecondsUntilNextSeoulMonth } from "@/lib/month";
 
 const STORAGE_KEY = "typenews.score-outbox.v1";
 
-/** 이보다 많이 쌓이면 오래된 것부터 버린다. 정상 경로에서는 0~2건이다. */
+/** 이보다 많이 쌓이면 오래된 것부터 버린다. */
 const MAX_ENTRIES = 200;
 
 /** 이보다 오래된 것은 버린다. 계정 없이 친 점수가 영영 남아 있지 않게. */
@@ -30,6 +31,7 @@ const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 export type PendingScore = {
   /** 서버가 중복을 알아보는 키 */
   key: string;
+  userId?: string;
   /** 점수를 얻은 달(KST). 달이 바뀌면 버린다 — 아래 설명 참고 */
   monthId: string;
   mode: TypingMode;
@@ -55,6 +57,36 @@ export type ScoreVerificationOptions = IgnoreOptions & {
   newsSourceId?: string;
 };
 
+const SUBMISSION_KEY = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const SCORE_MODES = new Set(["short", "long", "word", "news"]);
+const MONTH_ID = /^\d{4}(?:0[1-9]|1[0-2])$/;
+
+function isSqlInteger(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value)
+    && value >= -2147483648 && value <= 2147483647;
+}
+
+function isPendingScore(value: unknown): value is PendingScore {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Partial<PendingScore>;
+  return typeof item.key === "string" && SUBMISSION_KEY.test(item.key)
+    && typeof item.monthId === "string" && MONTH_ID.test(item.monthId)
+    && typeof item.mode === "string" && SCORE_MODES.has(item.mode)
+    && [item.accuracy, item.cpm, item.score, item.elapsedMs, item.items].every(isSqlInteger)
+    && (item.sentenceId == null || Number.isSafeInteger(item.sentenceId))
+    && (item.userId == null || typeof item.userId === "string")
+    && typeof item.createdAt === "number" && Number.isFinite(item.createdAt);
+}
+
+export const SCORE_BATCH_WAIT_MS = 8_000;
+export const SCORE_DEADLINE_WINDOW_MS = 60_000;
+
+export function scoreBatchDelay(now = new Date()) {
+  return Math.min(SCORE_BATCH_WAIT_MS, Math.max(0,
+    millisecondsUntilNextSeoulMonth(now) - SCORE_DEADLINE_WINDOW_MS,
+  ));
+}
+
 function canUseStorage() {
   try {
     return typeof window !== "undefined" && Boolean(window.localStorage);
@@ -72,13 +104,7 @@ function read(): PendingScore[] {
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     // 형식이 안 맞는 항목은 버린다. 예전 버전이 남아 있을 수 있다.
-    return parsed.filter(
-      (item): item is PendingScore =>
-        Boolean(item) &&
-        typeof item === "object" &&
-        typeof (item as PendingScore).key === "string" &&
-        typeof (item as PendingScore).score === "number",
-    );
+    return parsed.filter(isPendingScore);
   } catch (error) {
     console.error("점수 대기열을 읽지 못했습니다", error);
     return [];
@@ -86,9 +112,10 @@ function read(): PendingScore[] {
 }
 
 function write(items: PendingScore[]) {
-  if (!canUseStorage()) return;
+  if (!canUseStorage()) return false;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    return true;
   } catch (error) {
     // 용량이 찼을 때. 절반을 버리고 한 번 더 시도한다.
     console.error("점수 대기열을 저장하지 못했습니다", error);
@@ -97,8 +124,10 @@ function write(items: PendingScore[]) {
         STORAGE_KEY,
         JSON.stringify(items.slice(-Math.floor(MAX_ENTRIES / 2))),
       );
+      return true;
     } catch {
       // 그래도 안 되면 포기한다. 점수 하나 때문에 타이핑을 막을 수는 없다.
+      return false;
     }
   }
 }
@@ -121,12 +150,12 @@ export function makeSubmissionKey() {
 export function enqueue(item: PendingScore) {
   const items = read();
   items.push(item);
-  write(items.length > MAX_ENTRIES ? items.slice(-MAX_ENTRIES) : items);
+  return write(items.length > MAX_ENTRIES ? items.slice(-MAX_ENTRIES) : items);
 }
 
-export function remove(key: string) {
+function remove(keys: Set<string>) {
   const items = read();
-  const left = items.filter((item) => item.key !== key);
+  const left = items.filter((item) => !keys.has(item.key));
   if (left.length !== items.length) write(left);
 }
 
@@ -134,58 +163,28 @@ export function size() {
   return read().length;
 }
 
-/**
- * 대기 중인 것을 하나씩 다시 보낸다.
- *
- * @param send 한 건을 보낸다. 적립됐거나 서버가 정상적으로 거절했으면 "done",
- *             일시적 실패라 다시 시도해야 하면 "retry", 다시 보낼 이유가 없으면 "drop".
- * @param currentMonthId 지금 달(KST). 다른 달의 점수는 버린다.
- *
- * ⚠️ 달이 바뀐 대기 항목은 **버린다.** 서버는 적립 시점의 달로 점수를 넣기 때문에,
- *    7월에 친 점수를 8월에 보내면 8월 랭킹에 들어간다. 경품이 달마다 걸리는
- *    구조에서 그것은 점수를 잃는 것보다 나쁘다.
- */
+export const SCORE_BATCH_SIZE = 8;
+export const SCORES_SYNCED_EVENT = "typenews:scores-synced";
+
+/** 확인 응답을 받은 키만 지운다. 재시도는 동일한 제출 키를 사용한다. */
 export async function flush(
-  send: (item: PendingScore) => Promise<"done" | "retry" | "drop">,
+  send: (items: PendingScore[], userId: string) => Promise<string[]>,
   currentMonthId: string,
+  userId: string,
 ) {
   const items = read();
-  if (items.length === 0) return { sent: 0, dropped: 0, left: 0 };
-
   const now = Date.now();
-  let sent = 0;
-  let dropped = 0;
-
-  for (const item of items) {
-    if (item.monthId !== currentMonthId) {
-      console.warn("달이 지난 점수라 보내지 않고 버립니다", item.monthId, item.score);
-      remove(item.key);
-      dropped += 1;
-      continue;
-    }
-    if (now - item.createdAt > MAX_AGE_MS) {
-      console.warn("너무 오래된 점수라 버립니다", item.score);
-      remove(item.key);
-      dropped += 1;
-      continue;
-    }
-
-    let result: "done" | "retry" | "drop";
-    try {
-      result = await send(item);
-    } catch (error) {
-      console.error("점수 재전송 실패", error);
-      result = "retry";
-    }
-
-    if (result === "retry") {
-      // 한 건이 막히면 뒤도 막힐 가능성이 높다. 다음 기회에 다시 온다.
-      break;
-    }
-    remove(item.key);
-    if (result === "done") sent += 1;
-    else dropped += 1;
+  const expired = new Set(items.filter((item) => item.monthId < currentMonthId
+    || now - item.createdAt > MAX_AGE_MS).map((item) => item.key));
+  if (expired.size) remove(expired);
+  const pending = items.filter((item) => item.monthId === currentMonthId && !expired.has(item.key)
+    && (!item.userId || item.userId === userId));
+  const batch = pending.slice(0, SCORE_BATCH_SIZE);
+  if (!batch.length) return false;
+  const completed = await send(batch, userId);
+  if (completed.length) {
+    remove(new Set(completed));
+    window.dispatchEvent(new CustomEvent(SCORES_SYNCED_EVENT, { detail: userId }));
   }
-
-  return { sent, dropped, left: read().length };
+  return completed.length === batch.length && pending.length > batch.length;
 }

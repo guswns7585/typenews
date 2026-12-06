@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSupabaseClient } from "@/lib/supabase/client";
 
 const STORAGE_KEY = "typenews:last-notice-seen";
 export const NOTICE_SEEN_EVENT = "typenews:notice-seen";
@@ -10,19 +9,19 @@ export function NoticeUnreadDot() {
   const [unread, setUnread] = useState(false);
 
   useEffect(() => {
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
     let active = true;
 
     async function check() {
-      const { data, error } = await supabase!.rpc("get_latest_notice_at");
-      if (!active || error || !data) return;
+      const response = await fetch("/api/public-info?type=notice", { credentials: "omit" });
+      if (!response.ok) return;
+      const { latest } = await response.json() as { latest: string | null };
+      if (!active || !latest) return;
       const seen = window.localStorage.getItem(STORAGE_KEY);
-      setUnread(!seen || new Date(String(data)).getTime() > new Date(seen).getTime());
+      setUnread(!seen || new Date(latest).getTime() > new Date(seen).getTime());
     }
 
     const clear = () => setUnread(false);
-    void check();
+    void check().catch(() => {});
     window.addEventListener(NOTICE_SEEN_EVENT, clear);
     return () => { active = false; window.removeEventListener(NOTICE_SEEN_EVENT, clear); };
   }, []);

@@ -7,15 +7,16 @@ import {
 } from "./practice-profile";
 import { typingAnalyticsTracker } from "./typing-analytics-tracker";
 
-const FLUSH_INTERVAL_MS = 120_000;
-const COMPLETION_STEP = 20;
+const FLUSH_INTERVAL_MS = 240_000;
+const COMPLETION_STEP = 50;
 const RETRY_DELAY_MS = 30_000;
 
 let lastFlushAt = 0;
 let retryAfter = 0;
 let lastFlushedRevision = 0;
 let lastFlushedCompletions = 0;
-let inFlight = false;
+let inFlight: Promise<void> | undefined;
+let forcedContinuation: Promise<void> | undefined;
 let trackedUserId: string | null | undefined;
 let reporterGeneration = 0;
 
@@ -29,6 +30,7 @@ function resetReporterSession() {
 }
 
 export async function switchTypingPracticeProfile(profile: TypingPracticeProfile) {
+  await inFlight;
   await flushTypingAnalytics(true);
   setActivePracticeProfile(profile);
   resetReporterSession();
@@ -42,8 +44,23 @@ function syncTrackedUser(userId: string | null) {
   trackedUserId = userId;
 }
 
-export async function flushTypingAnalytics(force = false) {
-  if (inFlight) return;
+export function flushTypingAnalytics(force = false): Promise<void> {
+  if (inFlight) {
+    if (!force) return inFlight;
+    if (forcedContinuation) return forcedContinuation;
+    const generation = reporterGeneration;
+    forcedContinuation = inFlight.then(() => {
+      forcedContinuation = undefined;
+      if (generation === reporterGeneration) return flushTypingAnalytics(true);
+    });
+    return forcedContinuation;
+  }
+  inFlight = sendTypingAnalytics(force).finally(() => { inFlight = undefined; });
+  return inFlight;
+}
+
+async function sendTypingAnalytics(force: boolean) {
+  if (trackedUserId === null) return;
   const snapshot = typingAnalyticsTracker.snapshot();
   if (!snapshot.buckets.length || snapshot.revision === lastFlushedRevision) return;
 
@@ -59,11 +76,11 @@ export async function flushTypingAnalytics(force = false) {
   const supabase = getSupabaseClient();
   if (!supabase) return;
   const generation = reporterGeneration;
-  inFlight = true;
   try {
     const { data } = await supabase.auth.getSession();
     if (!data.session) return;
     const profile = await ensureActivePracticeProfile();
+    if (generation !== reporterGeneration) return;
     const payload = {
       p_session_key: snapshot.sessionKey,
       p_buckets: snapshot.buckets,
@@ -105,8 +122,6 @@ export async function flushTypingAnalytics(force = false) {
   } catch {
     if (generation === reporterGeneration) retryAfter = Date.now() + RETRY_DELAY_MS;
     // 분석 전송은 타이핑 UX와 점수 적립을 절대 막지 않는다.
-  } finally {
-    inFlight = false;
   }
 }
 

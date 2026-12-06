@@ -3,7 +3,6 @@
 import { type CSSProperties, useEffect, useState } from "react";
 import { MonthlyRanking } from "@/components/ranking/monthly-ranking";
 import { seoulMonthId } from "@/lib/month";
-import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
 
 type Prize = {
@@ -67,25 +66,10 @@ function usePrizes() {
     let active = true;
 
     async function loadPrizes() {
-      const supabase = getSupabaseClient();
-      if (!supabase) return;
-
-      let { data, error } = await supabase.rpc("get_current_event_prizes");
-      if (error?.code === "PGRST202") {
-        ({ data, error } = await supabase
-          .from("event_prizes")
-          .select("name, full_name, image_url, link_url")
-          .eq("enabled", true)
-          .order("sort_order", { ascending: true })
-          .order("id", { ascending: true }));
-      }
-      if (!active) return;
-
-      if (error) {
-        console.error("경품 목록 불러오기 실패", error);
-        return;
-      }
-      const rows = (data ?? []) as PrizeRow[];
+      const response = await fetch("/api/public-info?type=prizes", { credentials: "omit" });
+      if (!response.ok) return;
+      const { month, prizes: rows } = await response.json() as { month: string; prizes: PrizeRow[] };
+      if (!active || month !== seoulMonthId()) return;
       // 표가 비어 있으면 폴백을 유지한다. 빈 화면보다 낫다.
       if (!rows.length) return;
 
@@ -99,7 +83,7 @@ function usePrizes() {
       );
     }
 
-    void loadPrizes();
+    void loadPrizes().catch(() => {});
     return () => {
       active = false;
     };

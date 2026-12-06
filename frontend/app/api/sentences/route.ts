@@ -9,7 +9,7 @@ const getSentenceBundle = unstable_cache(
   async (language: Language, mode: LocalMode, filter: BundleFilter) =>
     querySentenceBundle(createPublicSupabaseClient(), language, mode, filter),
   [SENTENCE_BUNDLE_CACHE_TAG, process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""],
-  { revalidate: 15 * 60, tags: [SENTENCE_BUNDLE_CACHE_TAG] },
+  { revalidate: 60 * 60, tags: [SENTENCE_BUNDLE_CACHE_TAG] },
 );
 
 export async function GET(request: NextRequest) {

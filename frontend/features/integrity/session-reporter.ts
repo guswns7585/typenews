@@ -2,12 +2,13 @@ import { getSupabaseClient } from "@/lib/supabase/client";
 import { behaviorTracker } from "./behavior-tracker";
 
 /** 이 문장 수마다 한 번 올린다. */
-const SENTENCE_FLUSH_STEP = 10;
+const SENTENCE_FLUSH_STEP = 25;
 /** 문장이 적어도 이 간격이면 올린다. */
-const TIME_FLUSH_INTERVAL_MS = 60_000;
+const TIME_FLUSH_INTERVAL_MS = 120_000;
 
 let lastFlushAt = 0;
 let lastFlushedSentenceCount = 0;
+let retryAfter = 0;
 let inFlight = false;
 let trackedUserId: string | null | undefined;
 let reporterGeneration = 0;
@@ -17,6 +18,7 @@ function resetReporterSession() {
   behaviorTracker.resetSession();
   lastFlushAt = 0;
   lastFlushedSentenceCount = 0;
+  retryAfter = 0;
 }
 
 function syncTrackedUser(userId: string | null) {
@@ -28,15 +30,16 @@ function syncTrackedUser(userId: string | null) {
  * 세션 집계를 서버로 올린다.
  *
  * 누적 스냅샷을 통째로 보내고 서버가 덮어쓰기 때문에, 전송이 실패하거나
- * 중복되어도 집계가 어긋나지 않는다. 그래서 재시도 로직을 두지 않는다.
+ * 중복되어도 집계가 어긋나지 않는다. 실패하면 다음 스냅샷에서 다시 보낸다.
  */
 export async function flushSession(force = false) {
-  if (inFlight) return;
+  if (inFlight || trackedUserId === null) return;
 
   const sentenceCount = behaviorTracker.sentenceCount;
   if (sentenceCount === 0 || sentenceCount === lastFlushedSentenceCount) return;
 
   const now = Date.now();
+  if (now < retryAfter) return;
   const bySentence = sentenceCount - lastFlushedSentenceCount >= SENTENCE_FLUSH_STEP;
   const byTime = now - lastFlushAt >= TIME_FLUSH_INTERVAL_MS;
   if (!force && !bySentence && !byTime) return;
@@ -49,7 +52,7 @@ export async function flushSession(force = false) {
   try {
     // 비로그인 사용자는 점수가 쌓이지 않으므로 탐지 대상이 아니다.
     const { data } = await supabase.auth.getSession();
-    if (!data.session) return;
+    if (!data.session || generation !== reporterGeneration) return;
 
     const { sessionKey, startedAt, metrics } = behaviorTracker.snapshot();
     if (!sessionKey) return;
@@ -60,6 +63,7 @@ export async function flushSession(force = false) {
       p_metrics: metrics,
     });
     if (error) {
+      if (generation === reporterGeneration) retryAfter = Date.now() + 30_000;
       console.error("세션 집계 전송 실패", error);
       return;
     }
@@ -69,6 +73,7 @@ export async function flushSession(force = false) {
       lastFlushedSentenceCount = sentenceCount;
     }
   } catch {
+    if (generation === reporterGeneration) retryAfter = Date.now() + 30_000;
     // 탐지용 텔레메트리가 타이핑을 방해해서는 안 된다. 다음 주기에 다시 올라간다.
   } finally {
     inFlight = false;
@@ -113,5 +118,6 @@ export function registerIntegrityHandlers() {
     document.removeEventListener("visibilitychange", onVisibility);
     window.clearInterval(timer);
     authSubscription?.data.subscription.unsubscribe();
+    void flushSession(true);
   };
 }

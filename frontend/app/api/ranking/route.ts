@@ -9,17 +9,21 @@ const loadPublicRanking = unstable_cache(async (month: string) => {
   const { data, error } = await supabase.rpc("get_monthly_ranking", { p_month_id: month });
   if (error) throw error;
 
-  const rows = (data ?? []) as RankingRow[];
-  const decorations = await loadProfileDecorations(supabase, rows.map((row) => row.profile_id))
-    .then((profiles) => [...profiles.values()], () => []);
-  return { rows, decorations };
-}, ["public-monthly-ranking", process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""], { revalidate: 60 });
+  return (data ?? []) as RankingRow[];
+}, ["public-monthly-ranking-rows", process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""], { revalidate: 120 });
+
+const loadRankingDecorations = unstable_cache(async (profileIds: string[]) => {
+  const profiles = await loadProfileDecorations(createPublicSupabaseClient(), profileIds);
+  return [...profiles.values()];
+}, ["public-monthly-ranking-decorations", process.env.NEXT_PUBLIC_SUPABASE_URL ?? ""], { revalidate: 300 });
 
 export async function GET() {
   const month = seoulMonthId();
   try {
-    const ranking = await loadPublicRanking(month);
-    return Response.json({ month, ...ranking }, {
+    const rows = await loadPublicRanking(month);
+    const profileIds = rows.map((row) => row.profile_id).sort();
+    const decorations = await loadRankingDecorations(profileIds).catch(() => []);
+    return Response.json({ month, rows, decorations }, {
       headers: { "Cache-Control": "public, max-age=0, s-maxage=15" },
     });
   } catch (error) {

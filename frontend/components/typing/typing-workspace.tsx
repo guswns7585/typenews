@@ -30,7 +30,8 @@ import {
   enqueue as enqueueScore,
   flush as flushOutbox,
   makeSubmissionKey,
-  remove as removeScore,
+  scoreBatchDelay,
+  SCORE_BATCH_WAIT_MS,
   type PendingScore,
   type ScoreVerificationOptions,
 } from "@/features/scoring/score-outbox";
@@ -49,7 +50,7 @@ import {
   shouldSubmitTypingKey,
   virtualSpaceSubmissionValue,
 } from "@/features/typing-engine/submission-key";
-import { seoulMonthId } from "@/lib/month";
+import { millisecondsUntilNextSeoulMonth, seoulMonthId } from "@/lib/month";
 import {
   millisecondsUntilNextSeoulDay,
   usesHangulDayExperience,
@@ -129,15 +130,14 @@ function isMissingFunction(error: { code?: string; message?: string } | null) {
   return error.code === "PGRST202" || /find the function/i.test(error.message ?? "");
 }
 
-/**
- * 로그인하지 않은 상태로 보낸 것인지.
- *
- * 이건 다시 보내도 소용이 없다. 예전에도 로그인 없이 친 점수는 적립되지 않았고,
- * 대기열에 남겨두면 나중에 로그인했을 때 갑자기 적립되어 버린다.
- * JWT 만료(PGRST301)는 여기 해당하지 않는다 — 그건 토큰이 갱신되면 성공한다.
- */
-function isNotAuthenticated(error: { code?: string; message?: string } | null) {
-  return Boolean(error) && /not authenticated/i.test(error?.message ?? "");
+async function withScoreRequestTimeout<T>(send: (signal: AbortSignal) => PromiseLike<T>) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 12_000);
+  try {
+    return await send(controller.signal);
+  } finally {
+    window.clearTimeout(timer);
+  }
 }
 
 /** record_typing_result 인자. 단계에 따라 뒤쪽을 잘라 보낸다. */
@@ -173,15 +173,21 @@ function argsFor(item: PendingScore, level: ServerArgLevel) {
  *   drop  — 다시 보낼 이유가 없다. 지운다
  *   retry — 일시적 실패. 남겨두고 다음 기회에 다시 보낸다
  */
-async function sendPending(item: PendingScore): Promise<"done" | "retry" | "drop"> {
+async function sendPending(item: PendingScore, userId: string): Promise<"done" | "retry" | "drop"> {
   const supabase = getSupabaseClient();
   if (!supabase) return "retry";
 
   const { data: sessionData } = await supabase.auth.getSession();
-  if (!sessionData.session) return "drop";
+  if (sessionData.session?.user.id !== userId) return "retry";
+  if (item.monthId !== seoulMonthId()) return "drop";
+  const authorization = `Bearer ${sessionData.session.access_token}`;
+  const record = (level: ServerArgLevel) => withScoreRequestTimeout((signal) => supabase
+    .rpc("record_typing_result", argsFor(item, level))
+    .setHeader("Authorization", authorization)
+    .abortSignal(signal));
 
   // rpc는 예외를 던지지 않고 error를 돌려준다. 버리면 점수가 조용히 사라진다.
-  let { error } = await supabase.rpc("record_typing_result", argsFor(item, serverArgLevel));
+  let { error } = await record(serverArgLevel);
 
   // 인자가 맞는 함수가 없으면 한 단계씩 내려가며 다시 보낸다.
   while (error && isMissingFunction(error)) {
@@ -191,19 +197,76 @@ async function sendPending(item: PendingScore): Promise<"done" | "retry" | "drop
       `record_typing_result가 ${serverArgLevel} 인자를 받지 않는다. ${next}(으)로 내려간다.`,
     );
     serverArgLevel = next;
-    ({ error } = await supabase.rpc("record_typing_result", argsFor(item, next)));
+    if (item.monthId !== seoulMonthId()) return "drop";
+    ({ error } = await record(next));
   }
 
   if (!error) return "done";
-  if (isNotAuthenticated(error)) return "drop";
 
   console.error("점수 기록 실패", error);
   return "retry";
 }
 
 /** 대기 중인 점수를 다시 보낸다. */
-function flushScoreOutbox() {
-  void flushOutbox(sendPending, seoulMonthId());
+let scoreBatchUnavailable = false;
+let scoreBatchTimer: number | undefined;
+let scoreFlush: Promise<void> | undefined;
+let nextScoreFlushUser: string | undefined;
+
+async function sendScores(items: PendingScore[], userId: string) {
+  const supabase = getSupabaseClient();
+  if (!supabase) return [];
+  if (!scoreBatchUnavailable) {
+    const { data } = await supabase.auth.getSession();
+    const session = data.session;
+    if (session?.user.id !== userId) return [];
+    const { error } = await withScoreRequestTimeout((signal) => supabase.rpc("record_typing_results", {
+      p_results: items.map((item) => argsFor(item, "key")),
+    }).setHeader("Authorization", `Bearer ${session.access_token}`).abortSignal(signal));
+    if (!error) return items.map((item) => item.key);
+    if (!isMissingFunction(error)) {
+      console.error("점수 묶음 기록 실패", error);
+      return [];
+    }
+    scoreBatchUnavailable = true;
+  }
+
+  const completed: string[] = [];
+  for (const item of items) {
+    if (item.monthId !== seoulMonthId()) break;
+    if (await sendPending(item, userId) === "retry") break;
+    completed.push(item.key);
+  }
+  return completed;
+}
+
+function scheduleScoreFlush(userId: string) {
+  const delay = scoreBatchDelay();
+  if (delay === 0 || (scoreBatchUnavailable && !scoreFlush)) {
+    flushScoreOutbox(userId);
+  } else if (scoreBatchTimer === undefined) {
+    scoreBatchTimer = window.setTimeout(() => flushScoreOutbox(userId), delay);
+  }
+}
+
+function flushScoreOutbox(userId: string) {
+  window.clearTimeout(scoreBatchTimer);
+  scoreBatchTimer = undefined;
+  if (scoreFlush) {
+    nextScoreFlushUser = userId;
+    return;
+  }
+  scoreFlush = (async () => {
+    while (await flushOutbox(sendScores, seoulMonthId(), userId)) {
+      // Drain older entries in bounded batches.
+    }
+  })().catch((error) => console.error("점수 재전송 실패", error))
+    .finally(() => {
+      scoreFlush = undefined;
+      const next = nextScoreFlushUser;
+      nextScoreFlushUser = undefined;
+      if (next) flushScoreOutbox(next);
+    });
 }
 
 type SubmitScoreArgs = {
@@ -215,6 +278,8 @@ type SubmitScoreArgs = {
   items: number;
   /** 남은 묶음을 뒤늦게 보낼 때는 모드가 이미 바뀌어 있을 수 있다. */
   submitMode?: TypingMode;
+  earnedMonthId?: string;
+  earnedBy?: string | null;
   /** 친 문장의 sentences 번호. 서버가 이것으로 점수를 다시 센다. */
   sentenceId?: number;
   /** 점수를 계산할 때 켜져 있던 무시 옵션. 서버가 같은 조건으로 세야 한다. */
@@ -234,6 +299,8 @@ function ignorePayload(settings: TypingSettings) {
 }
 
 type WordBatch = {
+  monthId?: string;
+  userId?: string | null;
   count: number;
   score: number;
   accuracy: number;
@@ -305,7 +372,7 @@ function scoreForSentence(target: string, settings: TypingSettings) {
 }
 
 export function TypingWorkspace() {
-  const { signedIn } = useAuthProfile();
+  const { signedIn, userId } = useAuthProfile();
   const sentence = useTypingStore((state) => state.sentence);
   const input = useTypingStore((state) => state.input);
   const startedAt = useTypingStore((state) => state.startedAt);
@@ -1347,7 +1414,7 @@ export function TypingWorkspace() {
   }, [alignment, input, settings.overlayMode, settings.fontFamily, settings.fontSize, sentence, isWordMode, usesLineDial, cursorMeasureTick]);
 
   /**
-   * 점수를 대기열에 담고 바로 보낸다.
+   * 점수를 먼저 대기열에 담고 짧은 간격으로 모아 보낸다.
    *
    * ⚠️ **담는 것이 먼저다.** 보내고 실패하면 담는 방식은, 다 치고 바로 탭을 닫는
    *    흔한 경우에 그 코드가 아예 돌지 않아 점수를 잃는다. localStorage는 동기라
@@ -1360,13 +1427,17 @@ export function TypingWorkspace() {
     elapsedMs,
     items,
     submitMode = mode,
+    earnedMonthId = seoulMonthId(),
+    earnedBy = userId,
     sentenceId,
     ignoreOptions,
     verificationOptions,
   }: SubmitScoreArgs) {
+    if (!earnedBy || earnedMonthId !== seoulMonthId()) return;
     const item: PendingScore = {
       key: makeSubmissionKey(),
-      monthId: seoulMonthId(),
+      userId: earnedBy,
+      monthId: earnedMonthId,
       mode: submitMode,
       accuracy,
       cpm,
@@ -1378,18 +1449,10 @@ export function TypingWorkspace() {
       createdAt: Date.now(),
     };
 
-    enqueueScore(item);
-
-    void (async () => {
-      try {
-        const result = await sendPending(item);
-        // retry면 대기열에 남겨둔다. 다음 flush가 다시 보낸다.
-        if (result !== "retry") removeScore(item.key);
-      } catch (error) {
-        // 점수 전송이 실패해도 타이핑은 계속되어야 한다. 대기열에는 남아 있다.
-        console.error("점수 기록 실패", error);
-      }
-    })();
+    const saved = enqueueScore(item);
+    if (earnedBy !== userId) return;
+    if (saved) scheduleScoreFlush(earnedBy);
+    else void sendPending(item, earnedBy).catch((error) => console.error("점수 기록 실패", error));
   }
 
   // 렌더마다 최신 submitScore를 ref에 담아둔다. 의존성 배열 없이 매번 돈다.
@@ -1401,22 +1464,21 @@ export function TypingWorkspace() {
      끊겼다 돌아오는 순간(online), 탭으로 돌아오는 순간(visible), 그리고 1분마다.
      대기열이 비어 있으면 아무 일도 하지 않으므로 부담이 없다. */
   useEffect(() => {
-    flushScoreOutbox();
+    if (!userId) return;
+    const flush = () => flushScoreOutbox(userId);
+    flush();
+    const onVisibility = () => queueMicrotask(flush);
+    const timer = window.setInterval(flush, 60_000);
 
-    const onOnline = () => flushScoreOutbox();
-    const onVisible = () => {
-      if (document.visibilityState === "visible") flushScoreOutbox();
-    };
-    const timer = window.setInterval(flushScoreOutbox, 60_000);
-
-    window.addEventListener("online", onOnline);
-    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("online", flush);
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       window.clearInterval(timer);
-      window.removeEventListener("online", onOnline);
-      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("online", flush);
+      document.removeEventListener("visibilitychange", onVisibility);
+      flush();
     };
-  }, []);
+  }, [userId]);
 
   /**
    * 모아둔 단어 묶음을 지금 보낸다.
@@ -1439,6 +1501,8 @@ export function TypingWorkspace() {
       elapsedMs: batch.elapsed,
       items: batch.count,
       submitMode: "word",
+      earnedMonthId: batch.monthId,
+      earnedBy: batch.userId,
       verificationOptions: {
         punctuation: false,
         numbers: false,
@@ -1454,14 +1518,27 @@ export function TypingWorkspace() {
      session-reporter의 flushSession도 같은 이유로 이 이벤트를 쓴다. */
   useEffect(() => {
     if (!isWordMode) return undefined;
+    let cutoffTimer: number;
+
+    function scheduleCutoff() {
+      const remaining = millisecondsUntilNextSeoulMonth();
+      const delay = remaining - SCORE_BATCH_WAIT_MS;
+      if (delay <= 0) flushWordBatch();
+      cutoffTimer = window.setTimeout(scheduleCutoff, Math.min(
+        delay > 0 ? delay : remaining + 100,
+        2_000_000_000,
+      ));
+    }
 
     const onHidden = () => {
       if (document.visibilityState === "hidden") flushWordBatch();
     };
+    scheduleCutoff();
     document.addEventListener("visibilitychange", onHidden);
 
     return () => {
       document.removeEventListener("visibilitychange", onHidden);
+      window.clearTimeout(cutoffTimer);
       flushWordBatch();
     };
   }, [isWordMode, flushWordBatch]);
@@ -1545,7 +1622,15 @@ export function TypingWorkspace() {
 
       if (isWordMode) {
         // 단어는 짧아서 하나마다 보내면 초당 한 번꼴이 된다. 모아서 한 번에 보낸다.
+        const completedAt = new Date();
+        const monthId = seoulMonthId(completedAt);
+        const previousBatch = wordBatchRef.current;
+        if (previousBatch.count && (previousBatch.monthId !== monthId || previousBatch.userId !== userId)) {
+          flushWordBatch();
+        }
         const batch = wordBatchRef.current;
+        batch.monthId = monthId;
+        batch.userId = userId;
         batch.count += 1;
         batch.score += earnedScore;
         batch.accuracy += finalMetrics.accuracy;
@@ -1573,23 +1658,8 @@ export function TypingWorkspace() {
           earnedScore,
         );
 
-        if (batch.count >= WORD_BATCH_SIZE) {
-          submitScore({
-            accuracy: Math.round(batch.accuracy / batch.count),
-            cpm: cpmForWordBatch(batch),
-            score: batch.score,
-            elapsedMs: batch.elapsed,
-            // 묶음에 실제로 들어간 단어 수. 누적 카운트를 단어 단위로 세게 한다.
-            items: batch.count,
-            verificationOptions: {
-              punctuation: false,
-              numbers: false,
-              english: false,
-              symbols: false,
-              wordEntries: batch.entries,
-            },
-          });
-          wordBatchRef.current = emptyWordBatch();
+        if (batch.count >= WORD_BATCH_SIZE || millisecondsUntilNextSeoulMonth(completedAt) <= SCORE_BATCH_WAIT_MS) {
+          flushWordBatch();
         }
       } else if (memeOnly) {
         /* 밈 모드는 연습이다. 점수도, 최고 CPM도, 서버 기록도 남기지 않는다.

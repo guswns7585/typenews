@@ -3,21 +3,16 @@
 import { useEffect, useState } from "react";
 import { useAuthProfile } from "@/components/auth/auth-profile-provider";
 import { ScoreValue } from "@/components/common/score-value";
-import { seoulMonthId } from "@/lib/month";
+import { millisecondsUntilNextSeoulMonth, seoulMonthId } from "@/lib/month";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
-import { useTypingStore } from "@/stores/use-typing-store";
+import { SCORES_SYNCED_EVENT } from "@/features/scoring/score-outbox";
 import { useUiStore } from "@/stores/use-ui-store";
 
 /**
- * 서버와 맞추는 주기 (완료한 문장 수).
- *
- * 예전에는 sessionCount가 바뀔 때마다 effect가 돌아서 문장 하나당 RPC가 한 번
- * 더 나갔다. 단어 모드는 1~2초에 한 개씩 끝나므로 초당 한 번꼴이었다.
- * 화면 숫자는 낙관적 갱신(localMonthlyScore)이 이미 맡고 있으니 서버 확인은
- * 드물어도 된다.
+ * 점수 적립 확인 후 서버 요약을 다시 읽는 최소 간격.
  */
-const SYNC_EVERY = 10;
+const SUMMARY_REFRESH_MS = 60_000;
 
 type TypingSummary = {
   total_typing_count: number;
@@ -42,44 +37,81 @@ type TypingSummary = {
  */
 export function HeaderStats() {
   const { locale, t } = useUiLanguage();
-  const sessionCount = useTypingStore((s) => s.sessionCount);
   const localMaxCpm = useUiStore((s) => s.maxCpm);
   const localMonthlyScore = useUiStore((s) => s.monthlyScore);
   const localScoreMonthId = useUiStore((s) => s.scoreMonthId);
   const { userId, signedIn } = useAuthProfile();
-  const [loadedSummary, setLoadedSummary] = useState<{ userId: string; row: TypingSummary | null } | null>(null);
-  const summary = loadedSummary && loadedSummary.userId === userId ? loadedSummary.row : null;
-
-  // 10문장마다 한 번만 값이 바뀌므로 effect도 그때만 돈다.
-  const syncBucket = Math.floor(sessionCount / SYNC_EVERY);
+  const [loadedSummary, setLoadedSummary] = useState<{ userId: string; monthId: string; row: TypingSummary | null } | null>(null);
+  const summary = loadedSummary?.userId === userId && loadedSummary.monthId === seoulMonthId() ? loadedSummary.row : null;
 
   useEffect(() => {
-    const supabaseClient = getSupabaseClient();
-    if (!supabaseClient || !userId) return undefined;
-    let active = true;
+    const client = getSupabaseClient();
+    if (!client || !userId) return;
+    const supabase = client;
+    const account = userId;
+    const controller = new AbortController();
+    let lastLoad = -Infinity;
+    let lastLoadedMonth: string | undefined;
+    let loadFailed = false;
+    let timer: number | undefined;
+    let monthTimer: number | undefined;
 
     async function loadSummary() {
-      const { data, error } = await supabaseClient!.rpc("get_my_typing_summary", {
-        p_month_id: seoulMonthId(),
-      });
-      if (!active) return;
+      window.clearTimeout(timer);
+      timer = undefined;
+      lastLoad = Date.now();
+      const monthId = seoulMonthId();
+      const { data, error } = await supabase.rpc("get_my_typing_summary", {
+        p_month_id: monthId,
+      }).abortSignal(controller.signal);
+      if (controller.signal.aborted || monthId !== seoulMonthId()) return;
       if (error) {
+        loadFailed = true;
         console.error("타이핑 기록 불러오기 실패", error);
         return;
       }
       const row = Array.isArray(data) ? data[0] : null;
-      setLoadedSummary({ userId: userId!, row: row ?? null });
+      lastLoadedMonth = monthId;
+      loadFailed = false;
+      setLoadedSummary({ userId: account, monthId, row: row ?? null });
     }
 
+    function schedule() {
+      if (timer !== undefined) return;
+      timer = window.setTimeout(loadSummary, Math.max(0, SUMMARY_REFRESH_MS - (Date.now() - lastLoad)));
+    }
+    function onScoresSynced(event: Event) {
+      if ((event as CustomEvent<string>).detail === account) schedule();
+    }
+    function resume() {
+      if (document.visibilityState === "visible" && (loadFailed || lastLoadedMonth !== seoulMonthId())) schedule();
+    }
+    function watchMonth() {
+      monthTimer = window.setTimeout(() => {
+        resume();
+        watchMonth();
+      }, Math.min(millisecondsUntilNextSeoulMonth() + 100, 2_000_000_000));
+    }
     void loadSummary();
-    return () => { active = false; };
-  }, [userId, syncBucket]);
+    watchMonth();
+    window.addEventListener(SCORES_SYNCED_EVENT, onScoresSynced);
+    window.addEventListener("online", resume);
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      window.clearTimeout(monthTimer);
+      window.removeEventListener(SCORES_SYNCED_EVENT, onScoresSynced);
+      window.removeEventListener("online", resume);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [userId]);
 
   const totalTypingCount = summary?.total_typing_count ?? 0;
   const maxCpm = Math.max(summary?.max_cpm ?? 0, localMaxCpm);
 
-  /* 서버 값은 최대 9문장(단어 모드는 9단어)만큼 뒤처져 있고, 낙관적 갱신은 바로
-     올라간다. 서버 값을 그냥 쓰면 숫자가 올라갔다 내려간다. 큰 쪽을 쓴다.
+  /* 서버 요약은 주기적으로 읽고, 낙관적 갱신은 바로 올라간다.
+     서버 값을 그냥 쓰면 숫자가 올라갔다 내려간다. 큰 쪽을 쓴다.
      최고 CPM이 이미 같은 방식이다.
      지난달 값이 localStorage에 남아 있으면 로컬 쪽은 버린다. */
   const localScoreThisMonth = localScoreMonthId === seoulMonthId() ? localMonthlyScore : 0;
