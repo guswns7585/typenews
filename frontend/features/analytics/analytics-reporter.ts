@@ -19,6 +19,8 @@ let inFlight: Promise<void> | undefined;
 let forcedContinuation: Promise<void> | undefined;
 let trackedUserId: string | null | undefined;
 let reporterGeneration = 0;
+let hasAnalyticsV3 = true;
+let hasAnalyticsV2 = true;
 
 function resetReporterSession() {
   reporterGeneration += 1;
@@ -66,6 +68,7 @@ async function sendTypingAnalytics(force: boolean) {
 
   const completions = snapshot.buckets.reduce((sum, bucket) => sum + bucket.completions, 0);
   const now = Date.now();
+  lastFlushAt ||= now;
   if (!force && now < retryAfter) return;
   if (
     !force &&
@@ -88,20 +91,19 @@ async function sendTypingAnalytics(force: boolean) {
       p_key_usage: snapshot.keyUsage,
     };
     let error = null;
-    if (profile) {
+    if (profile && hasAnalyticsV3) {
       ({ error } = await supabase.rpc("report_typing_analytics_v3", {
         ...payload,
         p_practice_profile_id: profile.id,
         p_practice_generation: profile.generation,
       }));
-    } else {
-      ({ error } = await supabase.rpc("report_typing_analytics_v2", payload));
+      if (error?.code === "PGRST202") hasAnalyticsV3 = false;
     }
-    // SQL 배포 전에도 기존 분석 수집은 멈추지 않는다.
-    if (error && /report_typing_analytics_v3|schema cache/i.test(error.message)) {
+    if ((!profile || !hasAnalyticsV3) && hasAnalyticsV2) {
       ({ error } = await supabase.rpc("report_typing_analytics_v2", payload));
+      if (error?.code === "PGRST202") hasAnalyticsV2 = false;
     }
-    if (error && /report_typing_analytics_v2|schema cache/i.test(error.message)) {
+    if ((!profile || !hasAnalyticsV3) && !hasAnalyticsV2) {
       ({ error } = await supabase.rpc("report_typing_analytics", {
         p_session_key: snapshot.sessionKey,
         p_buckets: snapshot.buckets,
@@ -140,7 +142,7 @@ export function registerTypingAnalyticsHandlers() {
   const onVisibility = () => {
     if (document.visibilityState === "hidden") void flushTypingAnalytics(true);
   };
-  const timer = window.setInterval(() => void flushTypingAnalytics(), FLUSH_INTERVAL_MS);
+  const timer = window.setInterval(() => void flushTypingAnalytics(), 30_000);
   window.addEventListener("online", onOnline);
   document.addEventListener("visibilitychange", onVisibility);
   return () => {

@@ -31,7 +31,6 @@ import {
   flush as flushOutbox,
   makeSubmissionKey,
   scoreBatchDelay,
-  SCORE_BATCH_WAIT_MS,
   type PendingScore,
   type ScoreVerificationOptions,
 } from "@/features/scoring/score-outbox";
@@ -65,6 +64,7 @@ import { useUiStore } from "@/stores/use-ui-store";
 
 /** 단어 모드에서 이만큼 모아 한 번에 서버로 보낸다. */
 const WORD_BATCH_SIZE = 10;
+const WORD_DEADLINE_BUFFER_MS = 8_000;
 /** 단어 하나의 짧은 시간으로 최고 CPM이 튀지 않게 하는 최소 측정 구간. */
 const WORD_CPM_WINDOW_SIZE = 5;
 
@@ -1449,9 +1449,10 @@ export function TypingWorkspace() {
       createdAt: Date.now(),
     };
 
-    const saved = enqueueScore(item);
+    const { saved, ready } = enqueueScore(item);
     if (earnedBy !== userId) return;
-    if (saved) scheduleScoreFlush(earnedBy);
+    if (saved && ready) flushScoreOutbox(earnedBy);
+    else if (saved) scheduleScoreFlush(earnedBy);
     else void sendPending(item, earnedBy).catch((error) => console.error("점수 기록 실패", error));
   }
 
@@ -1522,7 +1523,7 @@ export function TypingWorkspace() {
 
     function scheduleCutoff() {
       const remaining = millisecondsUntilNextSeoulMonth();
-      const delay = remaining - SCORE_BATCH_WAIT_MS;
+      const delay = remaining - WORD_DEADLINE_BUFFER_MS;
       if (delay <= 0) flushWordBatch();
       cutoffTimer = window.setTimeout(scheduleCutoff, Math.min(
         delay > 0 ? delay : remaining + 100,
@@ -1658,7 +1659,7 @@ export function TypingWorkspace() {
           earnedScore,
         );
 
-        if (batch.count >= WORD_BATCH_SIZE || millisecondsUntilNextSeoulMonth(completedAt) <= SCORE_BATCH_WAIT_MS) {
+        if (batch.count >= WORD_BATCH_SIZE || millisecondsUntilNextSeoulMonth(completedAt) <= WORD_DEADLINE_BUFFER_MS) {
           flushWordBatch();
         }
       } else if (memeOnly) {

@@ -39,6 +39,7 @@ export async function flushSession(force = false) {
   if (sentenceCount === 0 || sentenceCount === lastFlushedSentenceCount) return;
 
   const now = Date.now();
+  lastFlushAt ||= now;
   if (now < retryAfter) return;
   const bySentence = sentenceCount - lastFlushedSentenceCount >= SENTENCE_FLUSH_STEP;
   const byTime = now - lastFlushAt >= TIME_FLUSH_INTERVAL_MS;
@@ -110,7 +111,7 @@ export function registerIntegrityHandlers() {
   window.addEventListener("blur", onBlur);
   document.addEventListener("visibilitychange", onVisibility);
 
-  const timer = window.setInterval(() => void flushSession(), TIME_FLUSH_INTERVAL_MS);
+  const timer = window.setInterval(() => void flushSession(), 30_000);
 
   return () => {
     window.removeEventListener("focus", onFocus);

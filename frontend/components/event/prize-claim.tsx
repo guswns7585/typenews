@@ -44,6 +44,24 @@ const EMPTY: Form = {
  * 안내를 접어두겠다는 뜻일 뿐이다. 다른 기기에서는 다시 보인다.
  */
 const DISMISSED_KEY = "typenews:prize-dismissed";
+const EMPTY_PRIZE_TTL_MS = 30 * 60_000;
+
+function emptyPrizeExpiresAt(cacheKey: string) {
+  try {
+    return Number(window.sessionStorage.getItem(cacheKey)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function rememberPrizeLookup(cacheKey: string, hasPrize: boolean) {
+  try {
+    if (hasPrize) window.sessionStorage.removeItem(cacheKey);
+    else window.sessionStorage.setItem(cacheKey, String(Date.now() + EMPTY_PRIZE_TTL_MS));
+  } catch {
+    // 탭 저장소가 없으면 메모리에 있는 조회 시각만 사용한다.
+  }
+}
 
 function readDismissed(): number[] {
   try {
@@ -94,10 +112,10 @@ function monthLabel(monthId: string, locale: UiLocale) {
  */
 export function PrizeClaim() {
   const { userId } = useAuthProfile();
-  return userId ? <SignedInPrizeClaim key={userId} /> : null;
+  return userId ? <SignedInPrizeClaim key={userId} userId={userId} /> : null;
 }
 
-function SignedInPrizeClaim() {
+function SignedInPrizeClaim({ userId }: { userId: string }) {
   const { isEnglish, locale, t } = useUiLanguage();
   const [prize, setPrize] = useState<PendingPrize | null>(null);
   const [open, setOpen] = useState(false);
@@ -115,9 +133,11 @@ function SignedInPrizeClaim() {
 
     let loading = false;
     let lastLoad = -Infinity;
+    const cacheKey = `typenews:no-pending-prize:${userId}`;
+    let emptyUntil = emptyPrizeExpiresAt(cacheKey);
 
-    async function load() {
-      if (!active || loading) return;
+    async function load(force = false) {
+      if (!active || loading || (!force && Date.now() < emptyUntil)) return;
       loading = true;
       lastLoad = performance.now();
       const { data, error: rpcError } = await supabase!.rpc("get_my_pending_prize");
@@ -129,6 +149,8 @@ function SignedInPrizeClaim() {
         return;
       }
       const row = Array.isArray(data) ? (data[0] as PendingPrize | undefined) : undefined;
+      emptyUntil = row ? 0 : Date.now() + EMPTY_PRIZE_TTL_MS;
+      rememberPrizeLookup(cacheKey, Boolean(row));
       setPrize(row ?? null);
       /* localStorage는 서버 렌더에서 읽을 수 없다. RPC를 기다린 뒤(=브라우저에서)
          확인한다. effect 본문에서 곧바로 setState 하면 안 되는 이유이기도 하다. */
@@ -139,13 +161,13 @@ function SignedInPrizeClaim() {
       if (document.visibilityState === "visible" && performance.now() - lastLoad >= 5 * 60_000) void load();
     }
 
-    void load();
+    void load(reloadToken > 0);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [reloadToken]);
+  }, [reloadToken, userId]);
 
   useEffect(() => {
     if (!open) return undefined;

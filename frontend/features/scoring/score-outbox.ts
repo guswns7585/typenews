@@ -78,7 +78,7 @@ function isPendingScore(value: unknown): value is PendingScore {
     && typeof item.createdAt === "number" && Number.isFinite(item.createdAt);
 }
 
-export const SCORE_BATCH_WAIT_MS = 8_000;
+const SCORE_BATCH_WAIT_MS = 18_000;
 export const SCORE_DEADLINE_WINDOW_MS = 60_000;
 
 export function scoreBatchDelay(now = new Date()) {
@@ -150,7 +150,11 @@ export function makeSubmissionKey() {
 export function enqueue(item: PendingScore) {
   const items = read();
   items.push(item);
-  return write(items.length > MAX_ENTRIES ? items.slice(-MAX_ENTRIES) : items);
+  const next = items.length > MAX_ENTRIES ? items.slice(-MAX_ENTRIES) : items;
+  const saved = write(next);
+  const ready = next.filter((pending) => pending.userId === item.userId && pending.monthId === item.monthId)
+    .length >= SCORE_BATCH_SIZE;
+  return { saved, ready };
 }
 
 function remove(keys: Set<string>) {
