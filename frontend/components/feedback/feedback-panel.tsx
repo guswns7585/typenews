@@ -4,12 +4,13 @@ import { LoaderCircle, MessageSquareText, Send, X } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuthProfile } from "@/components/auth/auth-button";
+import { feedbackSession, markFeedbackSeen, markHasFeedback, useFeedbackUnread } from "@/components/feedback/use-feedback-unread";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
 
 type FeedbackCategory = "bug" | "feature" | "content" | "other";
 type FeedbackStatus = "received" | "reviewing" | "planned" | "completed" | "declined";
-type MyFeedback = { feedback_id: number; category: FeedbackCategory; title: string; body: string; status: FeedbackStatus; public_reply: string; created_at: string; updated_at: string };
+type MyFeedback = { feedback_id: number; category: FeedbackCategory; title: string; body: string; status: FeedbackStatus; public_reply: string; created_at: string };
 
 const STATUS_LABEL: Record<FeedbackStatus, [string, string]> = {
   received: ["접수", "Received"], reviewing: ["확인 중", "Reviewing"], planned: ["반영 예정", "Planned"], completed: ["완료", "Completed"], declined: ["보류", "On hold"],
@@ -19,8 +20,14 @@ const CATEGORY_LABEL: Record<FeedbackCategory, [string, string]> = {
 };
 
 export function FeedbackPanel({ triggerLabel }: { triggerLabel?: string } = {}) {
+  const { userId } = useAuthProfile();
+  return <AccountFeedbackPanel key={userId ?? "guest"} userId={userId} triggerLabel={triggerLabel} />;
+}
+
+function AccountFeedbackPanel({ userId, triggerLabel }: { userId: string | null; triggerLabel?: string }) {
   const { t } = useUiLanguage();
-  const { signedIn } = useAuthProfile();
+  const signedIn = Boolean(userId);
+  const unread = useFeedbackUnread(userId);
   const [open, setOpen] = useState(false);
   const [category, setCategory] = useState<FeedbackCategory>("bug");
   const [title, setTitle] = useState("");
@@ -35,17 +42,37 @@ export function FeedbackPanel({ triggerLabel }: { triggerLabel?: string } = {}) 
   const [myLoading, setMyLoading] = useState(false);
   const [myMessage, setMyMessage] = useState("");
 
-  const loadMine = useCallback(async () => {
-    if (!signedIn) return;
-    const supabase = getSupabaseClient();
-    if (!supabase) return;
+  const loadMine = useCallback(async (signal: AbortSignal) => {
+    if (!userId || signal.aborted) return;
     setMyLoading(true);
     setMyMessage("");
-    const { data, error } = await supabase.rpc("get_my_feedback", { p_limit: 100 });
-    if (error) setMyMessage(t("내 건의를 불러오지 못했습니다.", "Could not load your feedback."));
-    else setMyFeedback((data ?? []) as MyFeedback[]);
-    setMyLoading(false);
-  }, [signedIn, t]);
+    try {
+      const client = await feedbackSession(userId);
+      if (signal.aborted) return;
+      if (!client) throw new Error("Feedback session unavailable");
+      const { supabase, authorization } = client;
+      const { data, error } = await supabase.rpc("get_my_feedback_activity", { p_include_items: true })
+        .setHeader("Authorization", authorization).abortSignal(signal);
+      if (signal.aborted) return;
+      if (error?.code === "PGRST202") {
+        const legacy = await supabase.rpc("get_my_feedback", { p_limit: 100 })
+          .setHeader("Authorization", authorization).abortSignal(signal);
+        if (signal.aborted) return;
+        if (legacy.error) throw legacy.error;
+        setMyFeedback((legacy.data ?? []) as MyFeedback[]);
+        return;
+      }
+      if (error) throw error;
+      const items = (data?.items ?? []) as MyFeedback[];
+      if (items.length) markHasFeedback(userId);
+      setMyFeedback(items);
+      markFeedbackSeen(userId, data?.latest_update_at ?? null);
+    } catch {
+      if (!signal.aborted) setMyMessage(t("내 건의를 불러오지 못했습니다.", "Could not load your feedback."));
+    } finally {
+      if (!signal.aborted) setMyLoading(false);
+    }
+  }, [userId, t]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -54,7 +81,12 @@ export function FeedbackPanel({ triggerLabel }: { triggerLabel?: string } = {}) 
     return () => document.removeEventListener("keydown", close);
   }, [open]);
 
-  useEffect(() => { if (open && view === "mine" && signedIn) void Promise.resolve().then(loadMine); }, [loadMine, open, signedIn, view]);
+  useEffect(() => {
+    if (!open || view !== "mine" || !signedIn) return;
+    const controller = new AbortController();
+    void Promise.resolve().then(() => loadMine(controller.signal));
+    return () => controller.abort();
+  }, [loadMine, open, signedIn, view]);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -81,7 +113,7 @@ export function FeedbackPanel({ triggerLabel }: { triggerLabel?: string } = {}) 
       setTitle("");
       setBody("");
       setContactEmail("");
-      if (signedIn) void loadMine();
+      if (userId) markHasFeedback(userId);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : t("보내지 못했습니다", "Could not send feedback"));
     } finally {
@@ -95,16 +127,17 @@ export function FeedbackPanel({ triggerLabel }: { triggerLabel?: string } = {}) 
     ["content", t("문장·콘텐츠", "Content")],
     ["other", t("기타", "Other")],
   ];
+  const unreadDot = unread ? <span className="feedback-unread-dot" role="img" aria-label={t("새 건의 알림", "New feedback update")} /> : null;
 
   return <div className="feedback-menu">
     <button type="button" className="chip-pill feedback-trigger" data-selected={open} aria-expanded={open} aria-haspopup="dialog" onClick={() => { setOpen((value) => !value); setDone(false); setMessage(""); }}>
-      <MessageSquareText size={14} />{triggerLabel ?? t("건의함", "Feedback")}
+      <MessageSquareText size={14} />{triggerLabel ?? t("건의함", "Feedback")}{unreadDot}
     </button>
     {open ? createPortal(<>
       <div className="settings-scrim" onClick={() => setOpen(false)} aria-hidden="true" />
       <aside className="settings-panel feedback-panel" role="dialog" aria-modal="true" aria-label={t("건의함", "Feedback")}>
         <header className="settings-panel-head"><h3>{t("건의함", "Feedback")}</h3><button type="button" className="icon-btn-circular settings-close" aria-label={t("닫기", "Close")} onClick={() => setOpen(false)}><X size={16} /></button></header>
-        {signedIn ? <div className="feedback-view-tabs" role="tablist"><button type="button" role="tab" aria-selected={view === "write"} data-selected={view === "write"} onClick={() => setView("write")}>{t("보내기", "Write")}</button><button type="button" role="tab" aria-selected={view === "mine"} data-selected={view === "mine"} onClick={() => setView("mine")}>{t("내 건의", "My feedback")}</button></div> : null}
+        {signedIn ? <div className="feedback-view-tabs" role="tablist"><button type="button" role="tab" aria-selected={view === "write"} data-selected={view === "write"} onClick={() => setView("write")}>{t("보내기", "Write")}</button><button type="button" role="tab" aria-selected={view === "mine"} data-selected={view === "mine"} onClick={() => setView("mine")}>{t("내 건의", "My feedback")}{unreadDot}</button></div> : null}
         {view === "write" || !signedIn ? <form className="feedback-form" onSubmit={(event) => void submit(event)}>
           <div className="feedback-categories" role="group" aria-label={t("건의 유형", "Feedback type")}>{categories.map(([value, label]) => <button key={value} type="button" data-selected={category === value} onClick={() => setCategory(value)}>{label}</button>)}</div>
           <label><span>{t("제목", "Title")}</span><input className="settings-input" required maxLength={120} value={title} onChange={(event) => setTitle(event.target.value)} placeholder={t("무슨 내용인가요?", "What is this about?")} /></label>

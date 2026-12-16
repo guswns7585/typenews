@@ -3466,6 +3466,15 @@ a.sentence-attribution:hover {
    같은 재질을 쓰되 입력에 집중할 수 있도록 폭과 간격만 따로 잡는다. */
 .feedback-menu { position: relative; }
 .feedback-trigger { white-space: nowrap; }
+.feedback-unread-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: #d84b62;
+}
+.feedback-view-tabs .feedback-unread-dot { margin-inline-start: 5px; vertical-align: middle; }
 .feedback-panel { width: min(420px, calc(100vw - 24px)); }
 .feedback-view-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 3px; border-radius: var(--radius-sm); background: color-mix(in srgb, var(--color-ink) 6%, transparent); }
 .feedback-view-tabs button { min-height: 32px; border: 0; border-radius: calc(var(--radius-sm) - 2px); color: var(--color-ink-muted-72); background: transparent; cursor: pointer; font: inherit; font-size: 11px; }
