@@ -3,7 +3,7 @@ import type { ContentItem, Language, NewsSector, TypingMetrics, TypingMode } fro
 
 const LONG_PAUSE_MS = 3_000;
 const MAX_PAUSE_MS = 120_000;
-const MAX_WEAKNESS_SNAPSHOT = 120;
+const DAY_MS = 86_400_000;
 const TRACKED_KEY_CODES = /^(Key[A-Z]|Digit[0-9]|Space|Backspace|Delete|Enter|Tab|CapsLock|ShiftLeft|ShiftRight|Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight|Backslash|Minus|Equal|Backquote)$/;
 
 export type AnalyticsBucket = {
@@ -54,15 +54,17 @@ type ActiveContent = {
   corrected: Set<number>;
 };
 
+const seoulFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Seoul",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
+
 function seoulParts(now = new Date()) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Seoul",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(now);
+  const parts = seoulFormatter.formatToParts(now);
   const get = (type: Intl.DateTimeFormatPartTypes) =>
     parts.find((part) => part.type === type)?.value ?? "";
   return {
@@ -122,6 +124,8 @@ class TypingAnalyticsTracker {
   private keyUsage = new Map<string, Map<string, number>>();
   private active: ActiveContent | null = null;
   private revisionValue = 0;
+  private changes = new WeakMap<object, number>();
+  private completions = 0;
 
   resetSession() {
     this.sessionKey = null;
@@ -130,6 +134,7 @@ class TypingAnalyticsTracker {
     this.keyUsage.clear();
     this.active = null;
     this.revisionValue = 0;
+    this.completions = 0;
   }
 
   ensureSession() {
@@ -171,6 +176,7 @@ class TypingAnalyticsTracker {
     const active = this.activeFor(context);
     const bucket = this.bucket(context);
     const now = Date.now();
+    const previousRevision = this.revisionValue;
 
     if (!active.started) {
       active.started = true;
@@ -201,13 +207,15 @@ class TypingAnalyticsTracker {
         this.revisionValue += 1;
       }
     });
+    if (previousRevision !== this.revisionValue) this.changes.set(bucket, this.revisionValue);
   }
 
   noteBackspace(context: Context) {
     const active = this.activeFor(context);
     if (!active.started) return;
-    this.bucket(context).backspaces += 1;
-    this.revisionValue += 1;
+    const bucket = this.bucket(context);
+    bucket.backspaces += 1;
+    this.changes.set(bucket, ++this.revisionValue);
   }
 
   noteKey(code: string, modified: boolean) {
@@ -219,7 +227,7 @@ class TypingAnalyticsTracker {
       this.keyUsage.set(day, counts);
     }
     counts.set(code, (counts.get(code) ?? 0) + 1);
-    this.revisionValue += 1;
+    this.changes.set(counts, ++this.revisionValue);
   }
 
   noteComplete(metrics: TypingMetrics, passed: boolean, context: Context) {
@@ -229,13 +237,16 @@ class TypingAnalyticsTracker {
       active.started = true;
       bucket.starts += 1;
     }
+    const revision = ++this.revisionValue;
     bucket.completions += 1;
+    this.completions += 1;
     bucket.passed += passed ? 1 : 0;
     bucket.typedChars += Math.max(0, Math.round(metrics.typedCount));
     bucket.activeMs += Math.max(0, Math.round(metrics.elapsedSeconds * 1000));
     bucket.cpmSum += Math.max(0, Math.round(metrics.cpm));
     bucket.accuracySum += Math.max(0, Math.round(metrics.accuracy));
     bucket.newsCompleted += context.mode === "news" ? 1 : 0;
+    this.changes.set(bucket, revision);
 
     if (context.sentence.sentenceId) {
       const day = seoulParts().day;
@@ -254,11 +265,11 @@ class TypingAnalyticsTracker {
         }
         weakness.mistakeCount += 1;
         weakness.correctionCount += active.corrected.has(index) ? 1 : 0;
+        this.changes.set(weakness, revision);
       }
     }
 
     this.active = null;
-    this.revisionValue += 1;
   }
 
   resetContent() {
@@ -269,19 +280,35 @@ class TypingAnalyticsTracker {
     return this.revisionValue;
   }
 
-  snapshot() {
-    const weaknesses = [...this.weaknesses.values()]
-      .sort((a, b) => b.mistakeCount - a.mistakeCount)
-      .slice(0, MAX_WEAKNESS_SNAPSHOT);
+  get completionCount() {
+    return this.completions;
+  }
+
+  snapshot(sinceRevision: number, now = new Date()) {
+    const today = seoulParts(now).day;
+    const yesterday = seoulParts(new Date(now.getTime() - DAY_MS)).day;
+    const oldestKeyDay = seoulParts(new Date(now.getTime() - 2 * DAY_MS)).day;
+    const changed = (item: object) => (this.changes.get(item) ?? 0) > sinceRevision;
+    const recentChanges = <T extends { day: string }>(items: Map<string, T>) => {
+      const result: T[] = [];
+      for (const [key, item] of items) {
+        if (item.day < yesterday) items.delete(key);
+        else if (item.day <= today && changed(item)) result.push({ ...item });
+      }
+      return result;
+    };
+    const keyUsage: KeyUsageBucket[] = [];
+    for (const [day, counts] of this.keyUsage) {
+      if (day < oldestKeyDay) this.keyUsage.delete(day);
+      else if (day <= today && changed(counts)) keyUsage.push({ day, counts: Object.fromEntries(counts) });
+    }
     return {
       sessionKey: this.ensureSession(),
-      buckets: [...this.buckets.values()],
-      weaknesses,
-      keyUsage: [...this.keyUsage.entries()]
-        .sort(([dayA], [dayB]) => dayA.localeCompare(dayB))
-        .slice(-3)
-        .map(([day, counts]) => ({ day, counts: Object.fromEntries(counts) })),
+      buckets: recentChanges(this.buckets),
+      weaknesses: recentChanges(this.weaknesses),
+      keyUsage,
       revision: this.revisionValue,
+      completions: this.completions,
     };
   }
 }

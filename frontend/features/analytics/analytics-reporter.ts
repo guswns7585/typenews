@@ -10,6 +10,8 @@ import { typingAnalyticsTracker } from "./typing-analytics-tracker";
 const FLUSH_INTERVAL_MS = 240_000;
 const COMPLETION_STEP = 50;
 const RETRY_DELAY_MS = 30_000;
+const MAX_BUCKETS_PER_REQUEST = 96;
+const MAX_WEAKNESSES_PER_REQUEST = 160;
 
 let lastFlushAt = 0;
 let retryAfter = 0;
@@ -62,11 +64,9 @@ export function flushTypingAnalytics(force = false): Promise<void> {
 }
 
 async function sendTypingAnalytics(force: boolean) {
-  if (trackedUserId === null) return;
-  const snapshot = typingAnalyticsTracker.snapshot();
-  if (!snapshot.buckets.length || snapshot.revision === lastFlushedRevision) return;
+  if (trackedUserId === null || typingAnalyticsTracker.revision === lastFlushedRevision) return;
 
-  const completions = snapshot.buckets.reduce((sum, bucket) => sum + bucket.completions, 0);
+  const completions = typingAnalyticsTracker.completionCount;
   const now = Date.now();
   lastFlushAt ||= now;
   if (!force && now < retryAfter) return;
@@ -78,42 +78,48 @@ async function sendTypingAnalytics(force: boolean) {
 
   const supabase = getSupabaseClient();
   if (!supabase) return;
+  const snapshot = typingAnalyticsTracker.snapshot(lastFlushedRevision, new Date(now));
+  if (!snapshot.buckets.length && !snapshot.weaknesses.length && !snapshot.keyUsage.length) return;
   const generation = reporterGeneration;
   try {
     const { data } = await supabase.auth.getSession();
     if (!data.session) return;
     const profile = await ensureActivePracticeProfile();
     if (generation !== reporterGeneration) return;
-    const payload = {
-      p_session_key: snapshot.sessionKey,
-      p_buckets: snapshot.buckets,
-      p_weaknesses: snapshot.weaknesses,
-      p_key_usage: snapshot.keyUsage,
-    };
-    let error = null;
-    if (profile && hasAnalyticsV3) {
-      ({ error } = await supabase.rpc("report_typing_analytics_v3", {
-        ...payload,
-        p_practice_profile_id: profile.id,
-        p_practice_generation: profile.generation,
-      }));
-      if (error?.code === "PGRST202") hasAnalyticsV3 = false;
-    }
-    if ((!profile || !hasAnalyticsV3) && hasAnalyticsV2) {
-      ({ error } = await supabase.rpc("report_typing_analytics_v2", payload));
-      if (error?.code === "PGRST202") hasAnalyticsV2 = false;
-    }
-    if ((!profile || !hasAnalyticsV3) && !hasAnalyticsV2) {
-      ({ error } = await supabase.rpc("report_typing_analytics", {
+    const batchCount = Math.max(
+      1,
+      Math.ceil(snapshot.buckets.length / MAX_BUCKETS_PER_REQUEST),
+      Math.ceil(snapshot.weaknesses.length / MAX_WEAKNESSES_PER_REQUEST),
+    );
+    for (let batch = 0; batch < batchCount; batch += 1) {
+      if (generation !== reporterGeneration) return;
+      const buckets = {
         p_session_key: snapshot.sessionKey,
-        p_buckets: snapshot.buckets,
-        p_weaknesses: snapshot.weaknesses,
-      }));
-    }
-    if (error) {
-      if (generation === reporterGeneration) retryAfter = Date.now() + RETRY_DELAY_MS;
-      console.error("타이핑 분석 전송 실패", error);
-      return;
+        p_buckets: snapshot.buckets.slice(batch * MAX_BUCKETS_PER_REQUEST, (batch + 1) * MAX_BUCKETS_PER_REQUEST),
+        p_weaknesses: snapshot.weaknesses.slice(batch * MAX_WEAKNESSES_PER_REQUEST, (batch + 1) * MAX_WEAKNESSES_PER_REQUEST),
+      };
+      const payload = { ...buckets, p_key_usage: batch === 0 ? snapshot.keyUsage : [] };
+      let error = null;
+      if (profile && hasAnalyticsV3) {
+        ({ error } = await supabase.rpc("report_typing_analytics_v3", {
+          ...payload,
+          p_practice_profile_id: profile.id,
+          p_practice_generation: profile.generation,
+        }));
+        if (error?.code === "PGRST202") hasAnalyticsV3 = false;
+      }
+      if ((!profile || !hasAnalyticsV3) && hasAnalyticsV2) {
+        ({ error } = await supabase.rpc("report_typing_analytics_v2", payload));
+        if (error?.code === "PGRST202") hasAnalyticsV2 = false;
+      }
+      if ((!profile || !hasAnalyticsV3) && !hasAnalyticsV2) {
+        ({ error } = await supabase.rpc("report_typing_analytics", buckets));
+      }
+      if (error) {
+        if (generation === reporterGeneration) retryAfter = Date.now() + RETRY_DELAY_MS;
+        console.error("타이핑 분석 전송 실패", error);
+        return;
+      }
     }
     if (generation === reporterGeneration) {
       lastFlushAt = now;

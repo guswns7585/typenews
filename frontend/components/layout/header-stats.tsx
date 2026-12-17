@@ -12,7 +12,7 @@ import { useUiStore } from "@/stores/use-ui-store";
 /**
  * 점수 적립 확인 후 서버 요약을 다시 읽는 최소 간격.
  */
-const SUMMARY_REFRESH_MS = 60_000;
+const SUMMARY_REFRESH_MS = 120_000;
 
 type TypingSummary = {
   total_typing_count: number;
@@ -51,16 +51,21 @@ export function HeaderStats() {
     const account = userId;
     const controller = new AbortController();
     let lastLoad = -Infinity;
+    let lastRequestedMonth: string | undefined;
     let lastLoadedMonth: string | undefined;
     let loadFailed = false;
+    let summaryPending = true;
     let timer: number | undefined;
     let monthTimer: number | undefined;
 
     async function loadSummary() {
       window.clearTimeout(timer);
       timer = undefined;
-      lastLoad = Date.now();
+      if (document.visibilityState !== "visible") return;
+      summaryPending = false;
       const monthId = seoulMonthId();
+      lastRequestedMonth = monthId;
+      lastLoad = Date.now();
       const { data, error } = await supabase.rpc("get_my_typing_summary", {
         p_month_id: monthId,
       }).abortSignal(controller.signal);
@@ -77,14 +82,18 @@ export function HeaderStats() {
     }
 
     function schedule() {
-      if (timer !== undefined) return;
-      timer = window.setTimeout(loadSummary, Math.max(0, SUMMARY_REFRESH_MS - (Date.now() - lastLoad)));
+      summaryPending = true;
+      if (timer !== undefined || document.visibilityState !== "visible") return;
+      const wait = lastRequestedMonth === seoulMonthId()
+        ? Math.max(0, SUMMARY_REFRESH_MS - (Date.now() - lastLoad))
+        : 0;
+      timer = window.setTimeout(loadSummary, wait);
     }
     function onScoresSynced(event: Event) {
       if ((event as CustomEvent<string>).detail === account) schedule();
     }
     function resume() {
-      if (document.visibilityState === "visible" && (loadFailed || lastLoadedMonth !== seoulMonthId())) schedule();
+      if (summaryPending || loadFailed || lastLoadedMonth !== seoulMonthId()) schedule();
     }
     function watchMonth() {
       monthTimer = window.setTimeout(() => {
