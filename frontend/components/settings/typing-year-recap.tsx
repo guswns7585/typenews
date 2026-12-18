@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowLeft, ArrowRight, Download, RotateCcw, X } from "lucide-react";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { useAuthProfile } from "@/components/auth/auth-profile-provider";
 import { LogoMark } from "@/components/brand/logo-mark";
 import { buildRecapShare, buildYearRecap, isYearRecapAvailable, recapClosesAt, recapOpensAt, type YearRecap } from "@/features/analytics/year-recap";
@@ -11,6 +11,31 @@ import styles from "./typing-year-recap.module.css";
 
 const responses = new Map<string, { expires: number; data: YearRecap }>();
 const pending = new Map<string, Promise<YearRecap | null>>();
+const viewedInMemory = new Set<string>();
+const viewedEvent = "typenews:year-recap-viewed";
+
+function viewedKey(account: string) {
+  return `typenews:recap-viewed:2026:${account}`;
+}
+
+function hasViewedRecap(account: string | null) {
+  if (account === null) return false;
+  if (viewedInMemory.has(account)) return true;
+  try {
+    return window.localStorage.getItem(viewedKey(account)) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function subscribeToRecapViews(notify: () => void) {
+  window.addEventListener(viewedEvent, notify);
+  window.addEventListener("storage", notify);
+  return () => {
+    window.removeEventListener(viewedEvent, notify);
+    window.removeEventListener("storage", notify);
+  };
+}
 
 function loadRecap(account: string) {
   const cached = responses.get(account);
@@ -111,11 +136,23 @@ async function downloadCard(headline: string, period: string, share: ReturnType<
   window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
-export function YearRecapEntry() {
+export function YearRecapEntry({ placement = "home" }: { placement?: "home" | "analytics" }) {
   const { userId } = useAuthProfile();
   const { t } = useUiLanguage();
+  const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
+  const viewed = useSyncExternalStore(subscribeToRecapViews, () => hasViewedRecap(userId), () => false);
+  const markViewed = useCallback(() => {
+    if (!userId || hasViewedRecap(userId)) return;
+    viewedInMemory.add(userId);
+    try {
+      window.localStorage.setItem(viewedKey(userId), "1");
+    } catch {
+      // The launcher can still stay hidden in this session if storage is unavailable.
+    }
+    window.dispatchEvent(new Event(viewedEvent));
+  }, [userId]);
   const [available, setAvailable] = useState(() => isYearRecapAvailable(Date.now()));
   useEffect(() => {
     let timer: number;
@@ -134,34 +171,39 @@ export function YearRecapEntry() {
     };
   }, []);
 
-  if (!userId || !available) return null;
+  const home = placement === "home";
+  if (!userId || !available || (home && viewed && !open)) return null;
+
+  const label = home ? t("올해의 타건 결산", "Your 2026 recap")
+    : viewed ? t("2026 타건 결산 다시 보기", "Revisit your 2026 recap")
+      : t("2026 타건 결산 보기", "View your 2026 recap");
 
   return (
     <>
-      <button className={styles.entry} type="button" aria-haspopup="dialog" onClick={() => {
+      <button className={home ? styles.entry : `chip-pill ${styles.analyticsEntry}`} type="button" aria-haspopup="dialog" onClick={() => {
         dialog.current?.showModal();
         setOpen(true);
       }}>
-        <span className={styles.entryYear} aria-hidden="true">26</span>
-        {t("올해의 타건 결산", "Your 2026 recap")}
+        {home ? <span className={styles.entryYear} aria-hidden="true">26</span> : null}
+        {label}
         <ArrowRight size={17} aria-hidden="true" />
       </button>
-      <dialog className={styles.dialog} ref={dialog} aria-labelledby="year-recap-title"
+      <dialog className={styles.dialog} ref={dialog} aria-labelledby={titleId} data-year-recap
         onClose={() => setOpen(false)} onClick={(event) => {
           if (event.target === event.currentTarget) dialog.current?.close();
         }}>
         <div className={styles.frame}>
-          <h2 className={styles.visuallyHidden} id="year-recap-title">{t("2026 내 타건 결산", "My 2026 typing recap")}</h2>
+          <h2 className={styles.visuallyHidden} id={titleId}>{t("2026 내 타건 결산", "My 2026 typing recap")}</h2>
           <button type="button" className={styles.close} autoFocus aria-label={t("결산 닫기", "Close recap")}
             onClick={() => dialog.current?.close()}><X size={22} aria-hidden="true" /></button>
-          {open ? <TypingYearRecap key={userId} account={userId} /> : null}
+          {open ? <TypingYearRecap key={userId} account={userId} onViewed={markViewed} /> : null}
         </div>
       </dialog>
     </>
   );
 }
 
-function TypingYearRecap({ account }: { account: string }) {
+function TypingYearRecap({ account, onViewed }: { account: string; onViewed: () => void }) {
   const { t } = useUiLanguage();
   const [result, setResult] = useState<{ data: YearRecap | null } | { error: true }>();
   const [attempt, setAttempt] = useState(0);
@@ -182,10 +224,10 @@ function TypingYearRecap({ account }: { account: string }) {
     </div>
   );
   if (!result.data?.months.length) return <p className={styles.state}>{t("집계 기간에 남긴 타이핑 기록이 없어요.", "There are no typing records for you in this period.")}</p>;
-  return <RecapDeck data={result.data} />;
+  return <RecapDeck data={result.data} onViewed={onViewed} />;
 }
 
-function RecapDeck({ data }: { data: YearRecap }) {
+function RecapDeck({ data, onViewed }: { data: YearRecap; onViewed: () => void }) {
   const { locale, t } = useUiLanguage();
   const [{ index, direction }, setPage] = useState({ index: 0, direction: "forward" });
   const [exporting, setExporting] = useState(false);
@@ -224,6 +266,9 @@ function RecapDeck({ data }: { data: YearRecap }) {
   const last = cards.length + 1;
   const cover = index === 0;
   const ending = index === last;
+  useEffect(() => {
+    if (ending) onViewed();
+  }, [ending, onViewed]);
   const share = ending ? buildRecapShare(data, recap, locale, t) : null;
   const card = cards[index - 1];
   const title = cover ? headline : ending ? t("공유용 요약", "Share your recap") : card.title;
@@ -288,6 +333,7 @@ function RecapDeck({ data }: { data: YearRecap }) {
                     void downloadCard(headline, period + " KST", share).catch(() => setExportFailed(true)).finally(() => setExporting(false));
                   }}><Download size={17} aria-hidden="true" /> {t("공유 이미지 저장", "Save share image")}</button>
                   {exportFailed ? <p role="status">{t("이미지를 저장하지 못했어요.", "The image could not be saved.")}</p> : null}
+                <p className={styles.revisit}>{t("헤더의 통계 버튼을 누르면 결산을 다시 볼 수 있습니다.", "Open Analytics in the header to see your recap again.")}</p>
               </div>
               <div className={styles.ticket}>
                 <div className={styles.ticketHead}><span>TypeNews</span><strong>2026</strong></div>
