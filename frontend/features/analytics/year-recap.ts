@@ -13,6 +13,13 @@ export type YearRecap = {
 type Translate = (ko: string, en: string) => string;
 export type RecapStory = { id: string; title: string; value: string; caption: string };
 export type RecapShareFact = Pick<RecapStory, "id" | "title" | "value"> & { note?: string };
+
+export const recapOpensAt = Date.parse("2026-12-01T00:00:00+09:00");
+export const recapClosesAt = Date.parse("2027-01-11T00:00:00+09:00");
+
+export function isYearRecapAvailable(now: number) {
+  return now >= recapOpensAt && now < recapClosesAt;
+}
 type RecapChapter = { id: string; title: string; stories: RecapStory[] };
 
 const DAY = 86_400_000;

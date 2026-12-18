@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildRecapShare, buildYearRecap, type YearRecap } from "./year-recap";
+import { buildRecapShare, buildYearRecap, isYearRecapAvailable, type YearRecap } from "./year-recap";
 
 const source: YearRecap = {
   asOf: "2026-12-17",
@@ -13,6 +13,13 @@ const source: YearRecap = {
   keys: [["Space", 20], ["KeyD", 12], ["KeyF", 9]],
   peers: [41, 30, 20],
 };
+
+test("the recap closes at midnight after Sunday January 10 in Korea", () => {
+  assert.equal(isYearRecapAvailable(Date.parse("2026-11-30T14:59:59.999Z")), false);
+  assert.equal(isYearRecapAvailable(Date.parse("2026-11-30T15:00:00Z")), true);
+  assert.equal(isYearRecapAvailable(Date.parse("2027-01-10T14:59:59.999Z")), true);
+  assert.equal(isYearRecapAvailable(Date.parse("2027-01-10T15:00:00Z")), false);
+});
 
 test("the recap surfaces 10+ habits and relative comparisons for substantial history", () => {
   const { chapters, chars, activeDays } = buildYearRecap(source, "ko", (ko) => ko);

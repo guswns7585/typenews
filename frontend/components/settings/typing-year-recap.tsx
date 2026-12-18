@@ -4,8 +4,7 @@ import { ArrowLeft, ArrowRight, Download, RotateCcw, X } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { useAuthProfile } from "@/components/auth/auth-profile-provider";
 import { LogoMark } from "@/components/brand/logo-mark";
-import { seoulMonthId } from "@/lib/month";
-import { buildRecapShare, buildYearRecap, type YearRecap } from "@/features/analytics/year-recap";
+import { buildRecapShare, buildYearRecap, isYearRecapAvailable, recapClosesAt, recapOpensAt, type YearRecap } from "@/features/analytics/year-recap";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useUiLanguage } from "@/lib/ui-language";
 import styles from "./typing-year-recap.module.css";
@@ -117,9 +116,25 @@ export function YearRecapEntry() {
   const { t } = useUiLanguage();
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
-  const month = seoulMonthId();
+  const [available, setAvailable] = useState(() => isYearRecapAvailable(Date.now()));
+  useEffect(() => {
+    let timer: number;
+    const sync = () => {
+      window.clearTimeout(timer);
+      const now = Date.now();
+      setAvailable(isYearRecapAvailable(now));
+      const boundary = now < recapOpensAt ? recapOpensAt : recapClosesAt;
+      if (now < boundary) timer = window.setTimeout(sync, Math.min(boundary - now, 2_000_000_000));
+    };
+    timer = window.setTimeout(sync, 0);
+    document.addEventListener("visibilitychange", sync);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, []);
 
-  if (!userId || (month !== "202612" && month !== "202701")) return null;
+  if (!userId || !available) return null;
 
   return (
     <>
