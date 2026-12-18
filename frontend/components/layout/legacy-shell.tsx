@@ -22,6 +22,7 @@ import { TerminalChrome, TerminalWorkbench } from "@/components/layout/terminal-
 import { SettingsMenu } from "@/components/settings/settings-menu";
 import { AnalyticsMenu } from "@/components/settings/analytics-menu";
 import { TopBar } from "@/components/layout/top-bar";
+import { YearRecapEntry } from "@/components/settings/typing-year-recap";
 import { NoticeUnreadDot } from "@/components/notices/notice-unread-dot";
 import { useUiLanguage } from "@/lib/ui-language";
 import {
@@ -216,6 +217,8 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
           <AuthButton />
         </div>
       </header>
+
+      {isTyping && !isLoafingTheme ? <YearRecapEntry /> : null}
 
       {/* 당첨 안내는 어느 화면에 있든 보여야 한다. 타이핑 중에도 놓치면 안 된다. */}
       <PrizeClaim />
