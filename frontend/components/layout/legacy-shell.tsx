@@ -11,6 +11,8 @@ import { CurrentLogoMark } from "@/components/brand/site-logo";
 import { PrizeClaim } from "@/components/event/prize-claim";
 import { AgentChrome, AgentWorkbench, type AgentTheme } from "@/components/layout/agent-workspace";
 import { FeedbackPanel } from "@/components/feedback/feedback-panel";
+import { ChristmasContext, ChristmasHat, ChristmasScene, useChristmasScene } from "@/components/layout/christmas-scene";
+import christmasStyles from "@/components/layout/christmas-scene.module.css";
 import { HeaderStats } from "@/components/layout/header-stats";
 import {
   SpreadsheetChrome,
@@ -54,7 +56,7 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
   const gradientButtonBg = useUiStore((s) => s.gradientButtonBg);
   const backgroundMotion = useUiStore((s) => s.backgroundMotion);
   const fontFamily = useSettingsStore((s) => s.fontFamily);
-  const visualTheme = useSettingsStore((s) => s.visualTheme);
+  const savedTheme = useSettingsStore((s) => s.visualTheme);
   const { locale, t } = useUiLanguage();
   const isTyping = pathname === "/";
   const isEvent = pathname === "/event";
@@ -63,6 +65,9 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
   const isAdmin = pathname.startsWith("/admin");
   const selectedNavTab = isTyping ? "typing" : isEvent ? "event" : isNotices ? "notices" : isShowcase ? "showcase" : null;
   const reduceNavMotion = useReducedMotion();
+  const season = useChristmasScene(showTypingChrome && isTyping && (savedTheme === "classic" || savedTheme === "dark"));
+  const christmas = season.active;
+  const visualTheme = christmas ? "classic" : savedTheme;
   const isSpreadsheet = !isAdmin && visualTheme === "spreadsheet";
   const isVscode = !isAdmin && visualTheme === "vscode";
   const isTerminal = !isAdmin && visualTheme === "terminal";
@@ -82,7 +87,7 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
   useEffect(() => {
     if (isAdmin) return prepareStaticThemeBody();
     if (visualTheme !== "classic") return prepareStaticThemeBody();
-    const cleanup = applyBackgroundToBody(background, {
+    const cleanup = applyBackgroundToBody(christmas ? "default" : background, {
       solidColor,
       gradientColors,
       customTextColor,
@@ -95,6 +100,7 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
     setMeshMotionAllowed(backgroundMotion);
     return cleanup;
   }, [
+    christmas,
     backgroundMotion,
     background,
     solidColor,
@@ -121,7 +127,7 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
   }, [locale]);
 
   return (
-    <>
+    <ChristmasContext.Provider value={season}>
       <div className="mesh-scene" aria-hidden="true">
         <span className="mesh-blob mesh-blob-1" />
         <span className="mesh-blob mesh-blob-2" />
@@ -129,7 +135,8 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
         <span className="mesh-blob mesh-blob-4" />
         <span className="mesh-blob mesh-blob-5" />
       </div>
-      <div className="app-canvas">
+      <div className={`app-canvas${christmas ? ` ${christmasStyles.christmas}` : ""}`}>
+      {christmas ? <ChristmasScene motion={backgroundMotion} /> : null}
       {isSpreadsheet ? <SpreadsheetChrome showSettings /> : null}
       {isVscode ? <VscodeChrome showSettings /> : null}
       {isTerminal ? <TerminalChrome showSettings /> : null}
@@ -138,6 +145,7 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
         <div className="global-nav-left">
           <Link href="/" className="global-nav-brand" aria-label={t("Type News 홈", "Type News home")}>
             <CurrentLogoMark />
+            {christmas ? <ChristmasHat compact /> : null}
           </Link>
           <nav className="global-nav-links">
             <MotionLink
@@ -269,6 +277,6 @@ export function LegacyShell({ children, showTypingChrome = true, wide = false }:
 
         <NicknameSetupModal />
       </div>
-    </>
+    </ChristmasContext.Provider>
   );
 }

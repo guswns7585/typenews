@@ -1,7 +1,8 @@
 "use client";
 
-import { ArrowLeftRight, Bot, Code2, Highlighter, LayoutTemplate, Moon, Settings, Sparkles, SquareTerminal, Table2, Waves, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowLeftRight, Bot, Code2, Highlighter, LayoutTemplate, Moon, Snowflake, Settings, Sparkles, SquareTerminal, Table2, Waves, X } from "lucide-react";
+import { ChristmasContext } from "@/components/layout/christmas-scene";
+import { useContext, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useAuthProfile } from "@/components/auth/auth-button";
 import { AccountSettings } from "@/components/settings/account-settings";
@@ -26,7 +27,9 @@ export function SettingsMenu() {
   const fontSize = useSettingsStore((s) => s.fontSize);
   const newsTypingTarget = useSettingsStore((s) => s.newsTypingTarget);
   const newsBodyAmount = useSettingsStore((s) => s.newsBodyAmount);
-  const visualTheme = useSettingsStore((s) => s.visualTheme);
+  const season = useContext(ChristmasContext);
+  const savedTheme = useSettingsStore((s) => s.visualTheme);
+  const visualTheme = season.active ? "classic" : savedTheme;
   const highlightWeakWords = useSettingsStore((s) => s.highlightWeakWords);
   const update = useSettingsStore((s) => s.update);
   const { nickname } = useAuthProfile();
@@ -108,7 +111,7 @@ export function SettingsMenu() {
                 type="button"
                 data-selected={!isLoafingTheme}
                 aria-pressed={!isLoafingTheme}
-                onClick={() => update({ visualTheme: isLoafingTheme ? "classic" : visualTheme })}
+                onClick={() => { if (isLoafingTheme) update({ visualTheme: "classic" }); }}
               >
                 {t("기본 모드", "Standard")}
               </button>
@@ -116,7 +119,7 @@ export function SettingsMenu() {
                 type="button"
                 data-selected={isLoafingTheme}
                 aria-pressed={isLoafingTheme}
-                onClick={() => update({ visualTheme: "spreadsheet" })}
+                onClick={() => { season.select(false); update({ visualTheme: "spreadsheet" }); }}
               >
                 {t("루팡 모드", "Stealth")}
               </button>
@@ -197,9 +200,9 @@ export function SettingsMenu() {
                   <button
                     type="button"
                     className="settings-theme-card is-classic"
-                    data-selected={visualTheme === "classic"}
-                    aria-pressed={visualTheme === "classic"}
-                    onClick={() => update({ visualTheme: "classic" })}
+                    data-selected={visualTheme === "classic" && !season.active}
+                    aria-pressed={visualTheme === "classic" && !season.active}
+                    onClick={() => { season.select(false); update({ visualTheme: "classic" }); }}
                   >
                     <span className="settings-theme-preview" aria-hidden="true"><LayoutTemplate size={20} /></span>
                     <span><strong>{t("기본", "Default")}</strong><small>{t("움직이는 배경", "Animated background")}</small></span>
@@ -209,13 +212,21 @@ export function SettingsMenu() {
                     className="settings-theme-card is-dark"
                     data-selected={visualTheme === "dark"}
                     aria-pressed={visualTheme === "dark"}
-                    onClick={() => update({ visualTheme: "dark" })}
+                    onClick={() => { season.select(false); update({ visualTheme: "dark" }); }}
                   >
                     <span className="settings-theme-preview" aria-hidden="true"><Moon size={20} /></span>
                     <span><strong>{t("다크", "Dark")}</strong><small>{t("정적인 어두운 배경", "Static dark background")}</small></span>
                   </button>
                 </>
               )}
+              {season.year && !isLoafingTheme ? (
+                <button type="button" className="settings-theme-card" style={{ gridColumn: "1 / -1" }}
+                  data-selected={season.active} aria-pressed={season.active}
+                  onClick={() => season.select(true)}>
+                  <span className="settings-theme-preview" aria-hidden="true"><Snowflake size={20} /></span>
+                  <span><strong>{t("크리스마스", "Christmas")}</strong><small>{t("12월 25일까지", "Through Dec 25")}</small></span>
+                </button>
+              ) : null}
             </div>
           </section>
 

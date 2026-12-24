@@ -1,7 +1,9 @@
 "use client";
 
 import { Check, Pencil, RefreshCw, Save, Trash2, X } from "lucide-react";
-import { useState } from "react";
+import { ChristmasContext } from "@/components/layout/christmas-scene";
+import { useSettingsStore } from "@/stores/use-settings-store";
+import { useContext, useState } from "react";
 import { useUiLanguage } from "@/lib/ui-language";
 import { useUiStore, type BackgroundTheme } from "@/stores/use-ui-store";
 
@@ -22,7 +24,14 @@ export function BackgroundOptions() {
   const [presetName, setPresetName] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState("");
-  const background = useUiStore((s) => s.background);
+  const season = useContext(ChristmasContext);
+  const savedBackground = useUiStore((s) => s.background);
+  const background = season.active ? null : savedBackground;
+  function restoreClassic() {
+    season.select(false);
+    if (!season.active) return;
+    useSettingsStore.getState().update({ visualTheme: "classic" });
+  }
   const solidColor = useUiStore((s) => s.solidColor);
   const gradientColors = useUiStore((s) => s.gradientColors);
   const customTextColor = useUiStore((s) => s.customTextColor);
@@ -30,7 +39,10 @@ export function BackgroundOptions() {
   const gradientTextColor = useUiStore((s) => s.gradientTextColor);
   const gradientButtonBg = useUiStore((s) => s.gradientButtonBg);
   const customBackgroundPresets = useUiStore((s) => s.customBackgroundPresets);
-  const setBackground = useUiStore((s) => s.setBackground);
+  function setBackground(theme: BackgroundTheme) {
+    restoreClassic();
+    useUiStore.getState().setBackground(theme);
+  }
   const setSolidColor = useUiStore((s) => s.setSolidColor);
   const setGradientColors = useUiStore((s) => s.setGradientColors);
   const setCustomTextColor = useUiStore((s) => s.setCustomTextColor);
@@ -240,7 +252,7 @@ export function BackgroundOptions() {
                   <button
                     type="button"
                     className="background-preset-apply"
-                    onClick={() => applyCustomPreset(preset.id)}
+                    onClick={() => { restoreClassic(); applyCustomPreset(preset.id); }}
                   >
                     <span className="preset-swatches" aria-hidden="true">
                       {(preset.kind === "solid" ? [preset.colors[0]] : preset.colors).map(

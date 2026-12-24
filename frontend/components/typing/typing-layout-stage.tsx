@@ -2,6 +2,7 @@
 
 import { animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChristmasDockGarland, ChristmasSnowEdge } from "@/components/layout/christmas-scene";
 import { TopBar } from "@/components/layout/top-bar";
 import { useSettingsStore } from "@/stores/use-settings-store";
 import {
@@ -890,6 +891,7 @@ export function TypingLayoutStage({ children }: TypingLayoutStageProps) {
           scale: reducedMotion ? { duration: 0 } : HANDLE_HOVER_SPRING,
         }}
       >
+        <ChristmasDockGarland mobile />
         <motion.div
           ref={dockRef}
           className="sub-nav-frosted dock-snap-surface"
@@ -909,6 +911,8 @@ export function TypingLayoutStage({ children }: TypingLayoutStageProps) {
             scale: reducedMotion ? { duration: 0 } : HANDLE_HOVER_SPRING,
           }}
         >
+          <ChristmasSnowEdge />
+          <ChristmasDockGarland />
           <div className="sub-nav-group">
             <TopBar />
           </div>
@@ -926,6 +930,7 @@ export function TypingLayoutStage({ children }: TypingLayoutStageProps) {
           transition={{ layout: reducedMotion ? { duration: 0 } : PLACEMENT_SPRING }}
         >
           <div ref={frameRef} className="typing-card-frame-content">
+            <ChristmasSnowEdge />
             <div
               className="typing-frame-zone typing-frame-move-zone"
               aria-hidden="true"

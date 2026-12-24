@@ -1,0 +1,234 @@
+.christmas {
+  --christmas-cranberry: #a32940;
+}
+
+.scene {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse at 4% 13%, #92b69e 0%, #bad7c664 36%, transparent 63%),
+    radial-gradient(ellipse at 99% 27%, #d38e98e8, transparent 58%),
+    radial-gradient(ellipse at 40% 100%, #e7ede0ec, transparent 67%),
+    linear-gradient(135deg, #ebefe3e0, #f5d8d1de);
+}
+
+.snow { position: absolute; inset: 56px 0 0; overflow: hidden; }
+.snow i {
+  position: absolute;
+  top: -14px;
+  left: var(--x);
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 4px #ffffff89, 0 1px 2px #3e6d7140;
+  animation: fall var(--time) linear var(--delay) infinite;
+}
+
+@keyframes fall {
+  0% { opacity: 0; transform: translate3d(0, -4px, 0); }
+  9% { opacity: .88; }
+  48% { transform: translate3d(calc(var(--drift) * -.35), 47dvh, 0); }
+  93% { opacity: .78; }
+  100% { opacity: 0; transform: translate3d(var(--drift), calc(100dvh + 18px), 0); }
+}
+
+.christmas:has(:global(#typing-tab[data-has-typing-input="true"])) .snow i:nth-child(n+9) {
+  visibility: hidden;
+  animation-play-state: paused;
+}
+
+.christmas :global(.global-nav) {
+  background:
+    repeating-linear-gradient(125deg, #903b4b 0 7px, #f8eddb 7px 13px, #38624a 13px 20px, #f8eddb 20px 26px) left bottom / 100% 3px no-repeat,
+    linear-gradient(95deg, #d7e9dcf5, #f8f3e4f0 48%, #efd5d7ec),
+    var(--typenews-glass);
+  border-bottom-color: #f7eadc;
+  box-shadow: inset 0 1px #fff9, 0 6px 18px #30251725;
+}
+
+.christmas :global(#typing-tab) {
+  border-color: #fffc;
+  background:
+    radial-gradient(ellipse at 6% 0, #c7dec5b9, transparent 45%),
+    radial-gradient(ellipse at 100% 5%, #eabdc2ad, transparent 42%),
+    linear-gradient(130deg, #fffaf1f4, #fff7efeb 52%, #f4dcd7dc),
+    var(--typenews-glass);
+  box-shadow: inset 0 -3px #ae626b56, inset 0 1px #fff, 0 19px 48px #54303730;
+}
+
+.christmas :global(#typing-tab .site-logo-svg) { --svg-gray: var(--christmas-cranberry); }
+.christmas :global(#typing-tab .record-box) { border-color: #55806243; }
+.christmas :global(#typing-tab .typing-surface) { outline: 1px solid #a25b5c22; }
+
+.garland { display: none; }
+.christmas .garland[data-mobile="false"] {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  display: block;
+  pointer-events: none;
+}
+
+.sprig {
+  position: absolute;
+  top: -20px;
+  left: -10px;
+  width: clamp(116px, 21vw, 237px);
+  aspect-ratio: 600 / 197;
+  background: url("/seasonal/christmas/fir-garland.webp") left top / contain no-repeat;
+  filter: drop-shadow(0 2px 2px #24463847);
+}
+.sprig:nth-child(2) {
+  right: -8px;
+  left: auto;
+  top: -18px;
+  width: clamp(103px, 18.5vw, 209px);
+  transform: scaleX(-1) rotate(-1deg);
+}
+.christmas :global(.dock-snap-surface[data-dock-axis="vertical"]) .sprig { width: 98px; }
+.christmas :global(.dock-snap-surface[data-dock-axis="vertical"]) .sprig:nth-child(2) { display: none; }
+
+.hat { display: none; }
+.christmas :global(.logo-mark),
+.christmas :global(.global-nav-brand) { position: relative; }
+
+.christmas .hat {
+  --hat-width: clamp(54px, 6.5vw, 85px);
+  display: block;
+  position: absolute;
+  top: calc(10.3% - var(--hat-width) * .402);
+  left: calc(-.255 * var(--hat-width));
+  width: var(--hat-width);
+  aspect-ratio: 320 / 150;
+  isolation: isolate;
+  pointer-events: none;
+  filter: drop-shadow(0 1px 1px #4b27362e);
+}
+.hat::after {
+  position: absolute;
+  inset: 90% 5% 0 25%;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, #402c3c66, #402c3c00 72%);
+  content: "";
+}
+.hat i, .hatSwing, .hat em { position: absolute; display: block; }
+.hat i {
+  inset: 0;
+  z-index: 1;
+  background: url("/seasonal/christmas/santa-hat-fitted.webp") center / contain no-repeat;
+}
+.hatSwing {
+  top: 89%;
+  left: -8.6%;
+  width: 18%;
+  height: 42%;
+  transform-origin: 50% 5%;
+  animation: hat-swing 3.45s ease-in-out infinite;
+}
+.hatSwing::before {
+  position: absolute;
+  top: 0;
+  left: 47%;
+  width: 8%;
+  height: 43%;
+  background: #efd9cf;
+  content: "";
+}
+.hat em {
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 31%, #fff 17%, #fffaf2 48%, #e1d1d0 100%);
+}
+
+@keyframes hat-swing {
+  0%, 59%, 100% { transform: rotate(0); }
+  13% { transform: rotate(23deg); }
+  27% { transform: rotate(-17deg); }
+  39% { transform: rotate(9deg); }
+  51% { transform: rotate(-4deg); }
+}
+
+.christmas .hat[data-compact] {
+  --hat-width: 27px;
+  top: calc(10.3% - var(--hat-width) * .375);
+}
+
+.snowEdge { display: none; }
+.christmas .snowEdge {
+  position: absolute;
+  display: block;
+  inset: 0 0 auto;
+  z-index: 2;
+  pointer-events: none;
+}
+.christmas .snowEdge i {
+  position: absolute;
+  top: -13px;
+  left: 10px;
+  width: clamp(62px, 18%, 176px);
+  aspect-ratio: 520 / 61;
+  pointer-events: none;
+  background: url("/seasonal/christmas/snow-drift.webp") center / contain no-repeat;
+  filter: drop-shadow(0 1px 2px #31514336);
+  transform-origin: 17% 77%;
+  animation: settle 26s cubic-bezier(.22,.75,.35,1) both;
+}
+.christmas .snowEdge i:nth-child(2) {
+  top: -10px;
+  right: 9px;
+  left: auto;
+  width: clamp(48px, 15%, 145px);
+  transform: scaleX(-1);
+  transform-origin: center 80%;
+  animation-delay: 2.6s;
+}
+.christmas :global(.dock-snap-surface) .snowEdge i {
+  left: 18%;
+  top: -8px;
+  width: clamp(50px, 14%, 138px);
+}
+.christmas :global(.dock-snap-surface) .snowEdge i:nth-child(2) {
+  left: auto;
+  right: 17%;
+  top: -7px;
+  width: clamp(43px, 11%, 108px);
+}
+.christmas :global(.dock-snap-surface[data-dock-axis="vertical"]) .snowEdge i { display: none; }
+
+@keyframes settle {
+  from { opacity: .28; scale: .82 .22; }
+  58% { opacity: .89; scale: .95 .74; }
+  to { opacity: 1; scale: 1 1; }
+}
+
+.christmas:has(.scene[data-motion="false"]) .snowEdge i,
+.christmas:has(.scene[data-motion="false"]) .hatSwing { animation: none; }
+
+@media (max-width: 760px) {
+  .snow i:nth-child(n+11) { display: none; }
+  .christmas:has(:global(#typing-tab[data-has-typing-input="true"])) .snow i:nth-child(n+6) { visibility: hidden; animation-play-state: paused; }
+  .christmas .snowEdge i { top: -5px; }
+  .christmas .snowEdge i:nth-child(2) { top: -4px; }
+  .christmas .garland[data-mobile="false"] { display: none; }
+  .christmas .garland[data-mobile="true"] {
+    position: absolute;
+    inset: 0 1px auto;
+    z-index: 3;
+    display: block;
+    pointer-events: none;
+  }
+  .sprig { top: -10px; left: -7px; width: clamp(88px, 23vw, 130px); }
+  .sprig:nth-child(2) { top: -9px; right: -6px; width: clamp(66px, 21vw, 118px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .snow { display: none; }
+  .christmas .snowEdge i, .christmas .hatSwing { animation: none; }
+}

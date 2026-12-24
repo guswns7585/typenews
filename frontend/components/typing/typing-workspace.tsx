@@ -1818,6 +1818,7 @@ export function TypingWorkspace() {
         data-typing-mode={mode}
         data-multiline={sentenceLineCount > 1 || undefined}
         data-line-count={sentenceLineCount}
+        data-has-typing-input={input.length > 0 || undefined}
         onClick={focusInput}
       >
       <div className={`logo-news-stage${showsThumbnail ? " has-thumbnail" : ""}${scriptureMedia ? " has-scripture-media" : ""}`}>
