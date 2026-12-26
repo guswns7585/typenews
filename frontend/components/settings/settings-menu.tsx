@@ -8,6 +8,7 @@ import { useAuthProfile } from "@/components/auth/auth-button";
 import { AccountSettings } from "@/components/settings/account-settings";
 import { ProfileAchievements } from "@/components/profile/profile-achievements";
 import { BackgroundOptions } from "@/components/settings/background-options";
+import { christmasEndDay } from "@/lib/christmas";
 import { FONT_OPTIONS } from "@/lib/font-options";
 import { useUiLanguage } from "@/lib/ui-language";
 import { useSettingsStore } from "@/stores/use-settings-store";
@@ -224,7 +225,7 @@ export function SettingsMenu() {
                   data-selected={season.active} aria-pressed={season.active}
                   onClick={() => season.select(true)}>
                   <span className="settings-theme-preview" aria-hidden="true"><Snowflake size={20} /></span>
-                  <span><strong>{t("크리스마스", "Christmas")}</strong><small>{t("12월 25일까지", "Through Dec 25")}</small></span>
+                  <span><strong>{t("크리스마스", "Christmas")}</strong><small>{t(`12월 ${christmasEndDay()}일까지`, `Through Dec ${christmasEndDay()}`)}</small></span>
                 </button>
               ) : null}
             </div>
